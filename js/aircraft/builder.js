@@ -313,13 +313,28 @@ function tailTexture(def) {
     g.font = 'bold 54px Arial, sans-serif'; g.textAlign = 'center'; g.fillText('921', 300, 370);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
   }
-  g.fillStyle = L.accent;
-  g.beginPath(); g.moveTo(80, 512); g.quadraticCurveTo(300, 330, 512, 90); g.lineTo(512, 170); g.quadraticCurveTo(320, 380, 170, 512); g.closePath(); g.fill();
-  g.fillStyle = L.base;
-  g.beginPath(); g.arc(330, 250, 62, 0, Math.PI * 2); g.fill();
-  g.fillStyle = L.tail;
-  g.beginPath(); g.moveTo(290, 270); g.lineTo(330, 200); g.lineTo(370, 270); g.lineTo(350, 270); g.lineTo(330, 235); g.lineTo(310, 270); g.closePath(); g.fill();
-  const t = new THREE.CanvasTexture(c);
+  // a letter logo needs a mirrored copy for the other side of the fin:
+  // the texture then holds two panels, right side on the left, left side on the right
+  const panels = L.logo ? 2 : 1;
+  let cv = c, gg = g;
+  if (panels === 2) { [cv, gg] = textures.canvas(1024, 512); }
+  for (let k = 0; k < panels; k++) {
+    const G = gg;
+    G.save(); G.translate(k * 512, 0);
+    G.fillStyle = L.tail; G.fillRect(0, 0, 512, 512);
+    G.fillStyle = L.accent;
+    G.beginPath(); G.moveTo(80, 512); G.quadraticCurveTo(300, 330, 512, 90); G.lineTo(512, 170); G.quadraticCurveTo(320, 380, 170, 512); G.closePath(); G.fill();
+    G.fillStyle = L.base;
+    G.beginPath(); G.arc(330, 250, 62, 0, Math.PI * 2); G.fill();
+    G.fillStyle = L.tail;
+    if (L.logo) {
+      G.translate(331, 254); if (k === 1) G.scale(-1, 1);
+      G.font = 'bold 92px "Trebuchet MS", Arial, sans-serif'; G.textAlign = 'center'; G.textBaseline = 'middle'; G.fillText(L.logo, 0, 6);
+    } else { G.beginPath(); G.moveTo(290, 270); G.lineTo(330, 200); G.lineTo(370, 270); G.lineTo(350, 270); G.lineTo(330, 235); G.lineTo(310, 270); G.closePath(); G.fill(); }
+    G.restore();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.userData = { panels };
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
@@ -972,6 +987,7 @@ export function buildAircraftModel(def, opts = {}) {
         g.rotateZ(Math.PI / 2 - 0.18);
         if (side < 0) { g.scale(-1, 1, 1); const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } g.computeVertexNormals(); }
         g.translate(side * (tip.s - 0.05), tip.y, 0);
+        if (mats.tail.map && mats.tail.map.userData.panels === 2 && g.attributes.uv) { const wu = g.attributes.uv; for (let i = 0; i < wu.count; i++) wu.setX(i, wu.getX(i) * 0.5); }
         addMesh('wing' + s + 'O', g, mats.tail);
       }
     }
@@ -1008,7 +1024,11 @@ export function buildAircraftModel(def, opts = {}) {
     // planar UVs for the tail art (z, y)
     const p = fin.attributes.position, uv = fin.attributes.uv;
     const zs = Vf.stations, zmin = zs[0][1], zmax = zs[0][1] + zs[0][2], ymin = zs[0][0], ymax = zs[zs.length - 1][0];
-    for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getZ(i) - zmin) / (zmax - zmin), (p.getY(i) - ymin) / (ymax - ymin));
+    const panels = (mats.tail.map && mats.tail.map.userData.panels) || 1;
+    for (let i = 0; i < p.count; i++) {
+      const u = (p.getZ(i) - zmin) / (zmax - zmin);
+      uv.setXY(i, panels === 2 ? u * 0.5 + (p.getX(i) < 0 ? 0 : 0.5) : u, (p.getY(i) - ymin) / (ymax - ymin));
+    }
     addMesh('vfin', fin, mats.tail);
     for (const c of r.controls) {
       toFin(c.geo);
@@ -1016,6 +1036,7 @@ export function buildAircraftModel(def, opts = {}) {
       const pivot = new THREE.Group();
       pivot.position.copy(hA);
       c.geo.translate(-hA.x, -hA.y, -hA.z);
+      if (panels === 2 && c.geo.attributes.uv) { const cu = c.geo.attributes.uv; for (let i = 0; i < cu.count; i++) cu.setX(i, cu.getX(i) * 0.5); }
       const m = new THREE.Mesh(prep(c.geo), mats.tail);
       m.castShadow = true;
       pivot.add(m);
