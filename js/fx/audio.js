@@ -243,6 +243,48 @@ export class Audio {
   tear() { this._burst({ gain: 0.9, f0: 4000, f1: 200, dur: 0.9, type: 'bandpass', q: 3 }); this._burst({ gain: 0.6, f0: 500, f1: 60, dur: 0.8 }); }
   tire(rate) { this._burst({ gain: Math.min(0.6, rate * 0.12), f0: 1400, f1: 900, dur: 0.35, type: 'bandpass', q: 4 }); this._burst({ gain: Math.min(0.5, rate * 0.1), f0: 200, f1: 60, dur: 0.3 }); }
   splash(s) { const k = Math.min(1.3, s / 20); this._burst({ gain: 0.4 + k, f0: 5000, f1: 400, dur: 0.8 + k, type: 'highpass', q: 0.5 }); this._burst({ gain: 0.3 + k * 0.5, f0: 400, f1: 60, dur: 0.6 }); }
+  // weapons: kind = rifle | pistol | cannon | flak | missile | hit; dist in metres from the listener
+  gun(kind, dist = 0) {
+    if (!this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    this._gunT = this._gunT || {};
+    const gap = kind === 'cannon' ? 0.04 : kind === 'hit' ? 0.03 : 0.0;
+    if (gap && now - (this._gunT[kind] || 0) < gap) return;
+    this._gunT[kind] = now;
+    const att = 1 / (1 + dist / 120);
+    if (att < 0.02) return;
+    switch (kind) {
+      case 'rifle':
+        this._burst({ gain: 1.1 * att, f0: 4200, f1: 260, dur: 0.16, q: 0.7, attack: 0.001 });
+        this._burst({ gain: 0.7 * att, f0: 420, f1: 60, dur: 0.22, q: 0.6, attack: 0.001 });
+        break;
+      case 'pistol':
+        this._burst({ gain: 0.85 * att, f0: 3200, f1: 380, dur: 0.12, q: 0.8, attack: 0.001 });
+        this._burst({ gain: 0.45 * att, f0: 520, f1: 90, dur: 0.15, q: 0.6, attack: 0.001 });
+        break;
+      case 'cannon':
+        this._burst({ gain: 0.9 * att, f0: 1800, f1: 150, dur: 0.07, q: 0.8, attack: 0.001 });
+        this._burst({ gain: 0.6 * att, f0: 260, f1: 70, dur: 0.09, q: 0.6, attack: 0.001 });
+        break;
+      case 'flak':
+        this._burst({ gain: 1.2 * att, f0: 900, f1: 50, dur: 0.6, q: 0.5, attack: 0.002 });
+        break;
+      case 'missile':
+        this._burst({ gain: 0.9 * att, f0: 3000, f1: 600, dur: 1.4, type: 'bandpass', q: 0.6, attack: 0.02 });
+        this._burst({ gain: 0.6 * att, f0: 300, f1: 80, dur: 1.2, q: 0.5 });
+        break;
+      case 'hit':
+        this._burst({ gain: 0.5 * att, f0: 5000, f1: 1500, dur: 0.06, type: 'bandpass', q: 3, attack: 0.001 });
+        break;
+      case 'click':
+        this._burst({ gain: 0.25, f0: 6000, f1: 3000, dur: 0.03, type: 'bandpass', q: 5, attack: 0.001 });
+        break;
+      case 'reload':
+        this._burst({ gain: 0.3, f0: 2500, f1: 1200, dur: 0.06, type: 'bandpass', q: 4, attack: 0.001 });
+        this._burst({ gain: 0.35, f0: 1800, f1: 900, dur: 0.08, type: 'bandpass', q: 4, attack: 0.001, delay: 0.5 });
+        break;
+    }
+  }
   explosion(k) {
     this._burst({ gain: 1.4, f0: 1200, f1: 30, dur: 3 + k, q: 0.4 });
     this._burst({ gain: 1.0, f0: 120, f1: 25, dur: 4 + k, q: 0.3, attack: 0.02 });

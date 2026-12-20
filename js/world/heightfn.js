@@ -36,7 +36,7 @@ export function makeTerrain(map) {
   // distance outside the flattened airport rectangle (runway, taxiway, apron)
   const apDist = (u, v) => {
     const du = Math.max(0, Math.abs(u) - (half + 350));
-    const dv = Math.max(0, Math.abs(v - 160) - 360);
+    const dv = Math.max(0, Math.abs(v - 90) - 430); // includes the military base across the runway
     return Math.hypot(du, dv);
   };
 
@@ -112,6 +112,9 @@ export function makeTerrain(map) {
     if (Math.abs(u) < half - 20 && Math.abs(v - 180) < 13) return S.asphalt;
     if (Math.abs(v - 110) < 88 && (Math.abs(u - half + 160) < 11 || Math.abs(u + half - 160) < 11 || Math.abs(u) < 11)) return S.asphalt;
     if (v > 205 && v < 470 && Math.abs(u) < 650) return S.concrete;
+    // military base apron and its taxiway links
+    if (v < -63 && v > -337 && Math.abs(u) < 652) return S.concrete;
+    if (v <= -22 && v >= -75 && (Math.abs(u) < 12 || Math.abs(u - 450) < 12 || Math.abs(u + 450) < 12)) return S.asphalt;
     if (apDist(u, v) <= 0) return S.grass;
     if (city && Math.hypot(x - city.x, z - city.z) < city.r * 0.92) return S.urban;
     const nn = n4.noise2(x / 300, z / 300);

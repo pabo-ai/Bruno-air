@@ -214,6 +214,18 @@ function makeLivery(def) {
   const R = st.reduce((m, s) => Math.max(m, s[1]), 0);
   const rows = F.windows ? (F.windows.rows || [F.windows.y]) : [0.1];
   const winY = rows[0];
+  // military aircraft: plain two-tone grey with a few stencils, no cheatline
+  if (L.military) {
+    g.fillStyle = '#7c848b'; g.fillRect(0, 0, W, H * 0.06); // darker radome
+    g.fillStyle = '#2b3036'; g.font = `bold ${Math.round(H / 30)}px Arial, sans-serif`;
+    const zr = z1 - (z1 - z0) * 0.32, phr = phiAt(zr, stationAt(st, zr)[2]);
+    g.save(); g.translate(xR(phr), zy(zr)); g.rotate(-Math.PI / 2); g.fillText(L.reg, 0, 0); g.restore();
+    g.save(); g.translate(xL(phr), zy(zr)); g.rotate(Math.PI / 2); g.fillText(L.reg, 0, 0); g.restore();
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace; map.flipY = false; map.anisotropy = 8;
+    const pbr = new THREE.CanvasTexture(cp); pbr.flipY = false;
+    return { map, pbr, canvas: c, phiAt };
+  }
   // cheatline stripes
   for (const [dy, col, w] of [[-0.35, L.stripe, 0.32], [-0.62, L.accent, 0.08]]) {
     g.fillStyle = col;
@@ -293,6 +305,14 @@ function tailTexture(def) {
   const L = def.livery;
   const [c, g] = textures.canvas(512, 512);
   g.fillStyle = L.tail; g.fillRect(0, 0, 512, 512);
+  if (L.military) {
+    // low-visibility roundel and tail code
+    g.strokeStyle = '#4c545b'; g.lineWidth = 10;
+    g.beginPath(); g.arc(300, 230, 46, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#4c545b'; g.beginPath(); g.arc(300, 230, 16, 0, Math.PI * 2); g.fill();
+    g.font = 'bold 54px Arial, sans-serif'; g.textAlign = 'center'; g.fillText('921', 300, 370);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  }
   g.fillStyle = L.accent;
   g.beginPath(); g.moveTo(80, 512); g.quadraticCurveTo(300, 330, 512, 90); g.lineTo(512, 170); g.quadraticCurveTo(320, 380, 170, 512); g.closePath(); g.fill();
   g.fillStyle = L.base;
@@ -1005,6 +1025,29 @@ export function buildAircraftModel(def) {
   // engines
   const engines = [];
   for (const E of M.engines) {
+    if (E.kind === 'internal') {
+      // fighter: engine buried in the fuselage, only the nozzle shows
+      const g = new THREE.Group();
+      const prof = [[1.0, 0], [0.98, 0.3], [0.9, 0.7], [0.82, 1]].map(([r, a]) => new THREE.Vector2(r * E.r, a * E.len));
+      const noz = new THREE.Mesh(prep(new THREE.LatheGeometry(prof, 20).rotateX(Math.PI / 2)), new THREE.MeshStandardMaterial({ color: 0x4a4744, roughness: 0.55, metalness: 0.8, side: THREE.DoubleSide }));
+      noz.position.z = -E.len * 0.45;
+      g.add(noz);
+      const inner = new THREE.Mesh(new THREE.CircleGeometry(E.r * 0.8, 20), new THREE.MeshStandardMaterial({ color: 0x15130f, roughness: 0.9 }));
+      inner.position.z = -E.len * 0.1;
+      g.add(inner);
+      // afterburner plume (shown at full throttle)
+      const abMat = new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+      const ab = new THREE.Group();
+      const cone1 = new THREE.Mesh(new THREE.ConeGeometry(E.r * 0.75, E.len * 3.2, 16, 1, true).rotateX(-Math.PI / 2).translate(0, 0, E.len * 1.6 + E.len * 0.55), abMat);
+      const cone2 = new THREE.Mesh(new THREE.ConeGeometry(E.r * 0.45, E.len * 1.8, 16, 1, true).rotateX(-Math.PI / 2).translate(0, 0, E.len * 0.9 + E.len * 0.55), new THREE.MeshBasicMaterial({ color: 0x9fc4ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+      ab.add(cone1, cone2);
+      ab.visible = false;
+      g.add(ab);
+      g.position.set(E.pos[0], E.pos[1], E.pos[2]);
+      P(E.part).group.add(g);
+      engines.push({ fan: new THREE.Group(), part: E.part, type: 'jet', pos: new V3(...E.pos), r: E.r, len: E.len, exhaust: new V3(E.pos[0], E.pos[1], E.pos[2] + 0.3), ab });
+      continue;
+    }
     if (E.kind === 'turbofan') {
       const e = turbofan(E, mats);
       P(E.part).group.add(e.group);
@@ -1045,6 +1088,34 @@ export function buildAircraftModel(def) {
     for (const m of g.meshes) P(G.part).meshes.push(m);
     g.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     gears.push({ ...g, def: G, isNose, side: Math.sign(G.attach[0]) });
+  }
+  // ---------------------------------------------------------------- weapons on pylons
+  const missiles = [];
+  if (def.armament && def.armament.missiles) {
+    const body = new THREE.MeshStandardMaterial({ color: 0xd9dcdf, roughness: 0.5, metalness: 0.3 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.6, metalness: 0.4 });
+    def.armament.missiles.pylons.forEach((pp, i) => {
+      const g = new THREE.Group();
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 2.8, 10).rotateX(Math.PI / 2), body);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.3, 10).rotateX(-Math.PI / 2), dark);
+      nose.position.z = -1.55;
+      g.add(tube, nose);
+      for (let k = 0; k < 4; k++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.28, 0.3), dark);
+        fin.position.set(0, 0, 1.2); fin.rotation.z = k * Math.PI / 2; fin.translateY(0.12);
+        const fwdFin = fin.clone(); fwdFin.position.z = -0.9; fwdFin.scale.set(1, 0.6, 0.6);
+        g.add(fin, fwdFin);
+      }
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 2.2), dark);
+      rail.position.y = 0.11;
+      g.add(rail);
+      g.position.set(pp[0], pp[1] - 0.1, pp[2]);
+      g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      const side = pp[0] > 0 ? 'R' : 'L';
+      const pid = Math.abs(pp[0]) > (M.wings[0].split || 99) ? 'wing' + side + 'O' : 'wing' + side + 'I';
+      P(pid).group.add(g);
+      missiles.push({ mesh: g, part: pid, pos: new V3(pp[0], pp[1] - 0.1, pp[2]), fired: false });
+    });
   }
   // ---------------------------------------------------------------- lights
   const glowTex = textures.glowSprite();
@@ -1202,5 +1273,5 @@ export function buildAircraftModel(def) {
     m.geometry.computeBoundingSphere();
   }
   // shared materials may need a per-part tint on damage; keep as is (vertex colours carry soot)
-  return { root, parts, controls, engines, gears, lights, cockpit, cockpitDisplay: { canvas: dispCanvas, tex: dispTex }, probes, mats, eye };
+  return { root, parts, controls, engines, gears, lights, cockpit, missiles, cockpitDisplay: { canvas: dispCanvas, tex: dispTex }, probes, mats, eye };
 }

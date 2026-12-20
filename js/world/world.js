@@ -8,6 +8,8 @@ import { Clouds } from './clouds.js';
 import { Weather, WEATHER } from './weather.js';
 import { Airport, City, ObstacleIndex } from './structures.js';
 import { WindField } from '../physics/atmosphere.js';
+import { MilitaryBase } from './base.js';
+import { Combat } from '../combat/combat.js';
 
 export class World {
   constructor(renderer, scene, map, quality, audio) {
@@ -25,6 +27,8 @@ export class World {
     this.obstacles = new ObstacleIndex();
     this.airport = new Airport(scene, map, this.terrain.fn, this.obstacles);
     this.city = new City(scene, map, this.terrain.fn, this.obstacles, quality);
+    this.combat = new Combat(scene, quality);
+    this.base = new MilitaryBase(scene, map, this.obstacles, this.combat, quality);
     this.wind = new WindField(map.seed + 4);
     this.hours = 10;
     this.cycle = 0; // hours per real minute
@@ -120,5 +124,7 @@ export class World {
     this.clouds.dispose();
     this.airport.dispose();
     this.city.dispose();
+    this.base.dispose();
+    this.combat.clear();
   }
 }

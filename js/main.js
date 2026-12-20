@@ -15,6 +15,7 @@ import { DebrisManager } from './fx/debris.js';
 import { Fragments } from './fx/fragments.js';
 import { Scars } from './fx/scars.js';
 import { Emergency } from './emergency/emergency.js';
+import { Soldier } from './player/soldier.js';
 import { Audio } from './fx/audio.js';
 import { CameraRig, CAMERA_LABELS } from './camera/cameras.js';
 import { Replay } from './replay/replay.js';
@@ -33,7 +34,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const DEFAULTS = {
   aircraft: 'mj200', map: 'calder', spawn: 'runway', scenario: 'free', weather: 'scattered', time: 9.5, cycle: 0,
   wind: 5, windDir: 100, turbulence: 0.22, quality: isIOS ? 'medium' : 'high', assist: true, mouseYoke: false, hud: true,
-  sound: true, voice: true, volume: 0.8, touch: 'auto', autoDispatch: true, autoEvacuate: true,
+  sound: true, voice: true, volume: 0.8, touch: 'auto', autoDispatch: true, autoEvacuate: true, airDefence: 'fighters',
 };
 
 class Game {
@@ -55,6 +56,8 @@ class Game {
     this.warnings = [];
     this.calloutsDone = new Set();
     this.airTime = 0;
+    this.foot = null;      // on-foot soldier (null while flying)
+    this.gunAcc = 0;
 
     this.canvas = document.getElementById('view');
     this._initRenderer();
@@ -138,6 +141,8 @@ class Game {
     this.emergency.autoEvacuate = S.autoEvacuate;
     this.emergency.onMessage = (t) => this.ui.toast(t, 'info', 3200);
     this.world.hours = S.time;
+    this.world.base.airDefence = S.airDefence;
+    this.world.combat.onKill = (t) => { if (t.name && t.kind !== 'board') this.ui.toast(t.name + ' destroyed', 'info', 1600); };
     this.world.cycle = S.cycle;
     this.world.setWeather(WEATHER[S.weather], { wind: S.wind, windDir: S.windDir, turbulence: S.turbulence });
     this.env = this.world.env;
@@ -147,9 +152,16 @@ class Game {
   }
 
   // ---------------------------------------------------------------- spawning
-  spawn() {
+  spawn(opts = {}) {
     const S = this.settings;
     if (this.ac) { this.ac.dispose(); this.ac = null; }
+    if (!opts.keepFoot) this._removeFoot();
+    if (!opts.keepWorld) {
+      this.world.combat.clear();
+      this.world.base.reset();
+      this.world.base.airDefence = S.airDefence;
+    }
+    this.gunAcc = 0; this.lockTarget = null;
     this.debris.clear();
     this.fx.clear();
     this.fragments.clear();
@@ -166,8 +178,9 @@ class Game {
     this.calloutsDone.clear();
     this.triggers = [];
     this.lastWarnSpoken = {};
-    const def = AIRCRAFT[S.aircraft];
+    const def = AIRCRAFT[opts.defId || S.aircraft];
     const ac = (this.ac = new Aircraft(def, this.scene));
+    ac.ammo = def.armament ? { gun: def.armament.gun.rounds, missiles: def.armament.missiles.pylons.length } : null;
     const fm = ac.fm;
     fm.ctl.assist = S.assist;
     const scen = SCENARIOS.find((x) => x.id === S.scenario) || SCENARIOS[0];
@@ -179,7 +192,15 @@ class Game {
     const vref = def.vspeeds.vref / KT;
     let pos, hdg, speed, onGround = false;
     fm.ctl.flapIndex = 0; fm.ctl.gearDown = true;
-    if (spawnKey === 'runway') {
+    const B = this.world.base;
+    if (opts.at || spawnKey === 'shelter' || spawnKey === 'base') {
+      // parked at the military base (fighters roll out of a shelter, others park on the apron)
+      const at = opts.at || (spawnKey === 'shelter' && def.military ? B.spawnShelter() : B.spawnApron());
+      pos = at.pos.clone(); pos.y = this.map.airport.elev + gearH;
+      hdg = at.hdg; speed = 0; onGround = true;
+      fm.ctl.flapIndex = SP.toFlaps;
+      fm.ctl.throttle = 0;
+    } else if (spawnKey === 'runway') {
       const th = ap.threshold(0);
       pos = new THREE.Vector3(th.x, this.map.airport.elev + gearH, th.z);
       hdg = th.heading; speed = 0; onGround = true;
@@ -245,6 +266,86 @@ class Game {
     this.paused = false;
     this.ui.setPaused(false);
     if (scen.id !== 'free') this.ui.toast(scen.label + ': ' + scen.desc, 'info', 5000);
+    document.body.classList.toggle('armed', !!def.armament);
+    if (!opts.at && spawnKey === 'base') { fm.ctl.parkBrake = true; const f = B.spawnFoot(); this._makeFoot(f.pos, f.yaw); }
+    this._footUI();
+  }
+
+  // ---------------------------------------------------------------- on foot
+  _makeFoot(pos, yaw) {
+    this._removeFoot();
+    this.foot = new Soldier(this.scene, pos, yaw);
+    if (this.ac) this.ac.setCockpitView(false);
+    this._footUI();
+  }
+  _removeFoot() {
+    if (this.foot) { this.foot.dispose(); this.foot = null; }
+    this.input.unlockPointer && this.input.unlockPointer();
+    this._footUI();
+  }
+  _footUI() {
+    const on = !!this.foot;
+    document.body.classList.toggle('onfoot', on);
+    const xh = document.getElementById('xhair'); if (xh) xh.hidden = !on;
+    const lb = document.getElementById('bFootLabel'); if (lb) lb.textContent = on ? 'Get in' : 'Get out';
+    if (this.ui && this.ui.setCameraLabel) this.ui.setCameraLabel(on ? 'foot' : this.rig.mode);
+  }
+  // climb out of the aircraft (must be stopped on the ground), or back in
+  toggleFoot() {
+    if (this.replayMode || !this.ac) return;
+    if (this.foot) { this.enterNearest(); return; }
+    const fm = this.ac.fm;
+    if (!fm.tel.onGround && !fm.destroyed || fm.tel.gs > 2) { this.ui.toast('Stop on the ground first', 'warn', 1600); return; }
+    fm.ctl.throttle = 0; this.input.throttle = 0; fm.ctl.parkBrake = true;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(fm.q); right.y = 0; right.normalize();
+    const st = this.ac.def.model.fuselage.stations;
+    const half = st.reduce((m, q) => Math.max(m, q[2]), 0);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(fm.q); fwd.y = 0; fwd.normalize();
+    const p = fm.pos.clone().addScaledVector(right, -(half + 2.2)).addScaledVector(fwd, (this.ac.def.size || 20) * 0.18);
+    p.y = this.env.groundHeight(p.x, p.z);
+    this._makeFoot(p, Math.atan2(-fwd.x, -fwd.z));
+    if (this.rig.mode === 'cockpit') this.rig.setMode('chase');
+    this.ui.toast(isTouch ? 'On foot: left stick to walk, drag to look, FIRE to shoot' : 'On foot: WASD walk, mouse look (click to lock), click fire, R reload, Q swap, F get in', 'info', 4200);
+  }
+  enterNearest() {
+    const s = this.foot;
+    if (!s) return;
+    // parked jets at the base first, then our own aircraft
+    const j = this.world.base.nearestJet(s.pos, 10);
+    if (j) {
+      this.world.base.takeJet(j);
+      const at = { pos: j.world.clone(), hdg: this.world.base.hdgOut };
+      this.spawn({ keepWorld: true, at, defId: 'af9' });
+      this.ui.toast('You climbed into an AF-9 Stinger. Space: gun, Enter: missile', 'info', 3500);
+      return;
+    }
+    const ac = this.ac, fm = ac.fm;
+    const d = Math.hypot(fm.pos.x - s.pos.x, fm.pos.z - s.pos.z);
+    if (d < (ac.def.size || 20) * 0.55 + 4) {
+      this._removeFoot();
+      fm.ctl.parkBrake = false;
+      this.rig.initialized = false;
+      this.ui.toast('Back in the ' + ac.def.name, 'info', 1500);
+      return;
+    }
+    this.ui.toast('Walk up to an aircraft to get in', 'warn', 1500);
+  }
+  // fighter weapons
+  fireMissile() {
+    const ac = this.ac;
+    if (!ac || !ac.ammo || ac.fm.destroyed || this.foot) return;
+    if (ac.ammo.missiles <= 0) { this.ui.toast('No missiles left', 'warn', 1200); return; }
+    const m = ac.model.missiles.find((x) => !x.fired && this.ac.fm.parts[x.part] && this.ac.fm.parts[x.part].attached);
+    if (!m) return;
+    m.fired = true; m.mesh.visible = false; ac.ammo.missiles--;
+    const fm = ac.fm;
+    const p = m.pos.clone().sub(fm.cgOffset).applyQuaternion(fm.q).add(fm.pos);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(fm.q);
+    const C = this.world.combat;
+    const target = this.lockTarget && this.lockTarget.alive ? this.lockTarget : C.pickTarget(fm.pos, fwd);
+    C.launchMissile(p, fm.vel, fwd, target, 'ac', this.fx);
+    this.audio.gun('missile', 0);
+    this.ui.toast(target ? 'Fox two: ' + target.name : 'Missile away (no lock)', 'info', 1400);
   }
   respawn() { this.spawn(); this.ui.toast('Flight reset'); }
 
@@ -289,6 +390,7 @@ class Game {
       case 'touch': this._applyTouchVisibility(); break;
       case 'autoDispatch': this.emergency.autoDispatch = v; break;
       case 'autoEvacuate': this.emergency.autoEvacuate = v; break;
+      case 'airDefence': this.world.base.airDefence = v; break;
     }
   }
   _applyTouchVisibility() {
@@ -434,6 +536,7 @@ class Game {
   _bindInput() {
     const I = this.input;
     I.on('toast', (t) => this.ui.toast(t));
+    I.on('mousedown', () => { if (this.foot && !this.menuOpen && !isTouch) I.lockPointer(); });
     I.on('key', (key, e) => {
       if (this.menuOpen && key !== 'Escape') return;
       const fm = this.ac && this.ac.fm;
@@ -451,12 +554,26 @@ class Game {
         }
       }
       const free = this.rig.mode === 'free';
+      if (this.foot && !this.replayMode) {
+        const s = this.foot;
+        switch (key) {
+          case 'r': s.reload(this.audio); return;
+          case '1': s.select('rifle', this.audio); return;
+          case '2': s.select('pistol', this.audio); return;
+          case 'q': s.swap(this.audio); return;
+          case 'f': case 'i': case 'e': this.toggleFoot(); return;
+          case 'p': case 'Escape': case 'u': case 'k': case 'j': case 'Backspace': case 'h': break;
+          default: return;
+        }
+      }
       switch (key) {
+        case 'i': this.toggleFoot(); break;
+        case 'Enter': this.fireMissile(); break;
+        case 'l': fm.ctl.parkBrake = !fm.ctl.parkBrake; this.ui.toast('Parking brake ' + (fm.ctl.parkBrake ? 'set' : 'released'), 'info', 900); break;
         case 'g': if (!fm.def.fixedGear) { fm.ctl.gearDown = !fm.ctl.gearDown; this.ui.toast('Gear ' + (fm.ctl.gearDown ? 'down' : 'up'), 'info', 1000); } break;
         case 'f': fm.ctl.flapIndex = Math.min(fm.def.flaps.detents.length - 1, fm.ctl.flapIndex + 1); this.ui.toast('Flaps ' + fm.def.flaps.labels[fm.ctl.flapIndex], 'info', 900); break;
         case 'v': fm.ctl.flapIndex = Math.max(0, fm.ctl.flapIndex - 1); this.ui.toast('Flaps ' + fm.def.flaps.labels[fm.ctl.flapIndex], 'info', 900); break;
-        case ' ': if (!free) { fm.ctl.spoiler = fm.ctl.spoiler > 0 ? 0 : 1; this.ui.toast('Speed brakes ' + (fm.ctl.spoiler ? 'extended' : 'retracted'), 'info', 900); } break;
-        case 'n': fm.ctl.parkBrake = !fm.ctl.parkBrake; this.ui.toast('Parking brake ' + (fm.ctl.parkBrake ? 'set' : 'released'), 'info', 900); break;
+        case ' ': if (!free && !fm.def.armament) { fm.ctl.spoiler = fm.ctl.spoiler > 0 ? 0 : 1; this.ui.toast('Speed brakes ' + (fm.ctl.spoiler ? 'extended' : 'retracted'), 'info', 900); } break;
         case 't': fm.ctl.assist = !fm.ctl.assist; this.settings.assist = fm.ctl.assist; this.save(); this.ui.toast(fm.ctl.assist ? 'Fly-by-wire assist on' : 'Direct control law (no protections)', 'info', 1600); break;
         case '[': fm.ctl.trim = clamp(fm.ctl.trim - 0.02, -0.5, 0.5); break;
         case ']': fm.ctl.trim = clamp(fm.ctl.trim + 0.02, -0.5, 0.5); break;
@@ -481,6 +598,14 @@ class Game {
     });
     I.on('action', (a) => {
       const fm = this.ac.fm;
+      if (a === 'missile') { this.fireMissile(); return; }
+      if (a === 'enter') { this.toggleFoot(); return; }
+      if (this.foot) {
+        if (a === 'reload') this.foot.reload(this.audio);
+        else if (a === 'swap') this.foot.swap(this.audio);
+        return;
+      }
+      if (a === 'spoiler' && fm && fm.def.armament) { fm.ctl.spoiler = fm.ctl.spoiler > 0 ? 0 : 1; this.ui.toast('Speed brake ' + (fm.ctl.spoiler ? 'out' : 'in'), 'info', 900); return; }
       const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r', snapWings: 'n' };
       if (map[a]) I.emit('key', map[a]);
     });
@@ -504,6 +629,46 @@ class Game {
     };
   }
 
+  // weapons, the base (guards, AA guns, drones) and the on-foot player
+  _combat(dt, ctx) {
+    const ac = this.ac, fm = ac.fm, I = this.input, C = this.world.combat;
+    const cctx = { ...ctx, ac, listener: this.camera.position, time: this.simTime };
+    // fighter cannon
+    if (!this.foot && ac.ammo && !fm.destroyed && ac.ammo.gun > 0 && (I.keys.has('Space') || I.held.gun)) {
+      const G = ac.def.armament.gun;
+      this.gunAcc += dt * G.rate;
+      const fwd = new THREE.Vector3(0, 0.026, -1).normalize().applyQuaternion(fm.q);
+      const mz = new THREE.Vector3(...G.muzzle).sub(fm.cgOffset).applyQuaternion(fm.q).add(fm.pos);
+      while (this.gunAcc >= 1 && ac.ammo.gun > 0) {
+        this.gunAcc -= 1;
+        ac.ammo.gun--;
+        const d = fwd.clone(); d.x += (Math.random() - 0.5) * 0.006; d.y += (Math.random() - 0.5) * 0.006; d.z += (Math.random() - 0.5) * 0.006;
+        C.fire({ owner: 'ac', p: mz, v: d.normalize().multiplyScalar(G.speed).add(fm.vel), dmg: G.dmg, life: 3, tracer: ac.ammo.gun % 3 === 0, color: [1, 0.85, 0.4], size: 1.1 });
+        this.audio.gun('cannon', 0);
+      }
+      this.fx.spark(mz.x, mz.y, mz.z, fm.vel.x, fm.vel.y, fm.vel.z, 0.06);
+    } else this.gunAcc = 0;
+    // missile seeker
+    if (ac.ammo && !this.foot) {
+      this._lockT = (this._lockT || 0) - dt;
+      if (this._lockT <= 0) { this._lockT = 0.25; this.lockTarget = ac.ammo.missiles > 0 ? C.pickTarget(fm.pos, new THREE.Vector3(0, 0, -1).applyQuaternion(fm.q), 7000, 0.93) : null; }
+    } else this.lockTarget = null;
+    // on foot
+    if (this.foot) {
+      const k = I.keys, T = I.touch;
+      const st = T.active ? T.stickVal : { x: 0, y: 0 };
+      const ctl = {
+        f: clamp((k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - st.y, -1, 1),
+        r: clamp((k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + st.x, -1, 1),
+        run: k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(st.x, st.y) > 0.92,
+        jump: k.has('Space') || !!I.held.jump,
+        fire: (I.mouseDown && (I.pointerLocked || !isTouch)) || !!I.held.fire,
+      };
+      this.foot.update(dt, ctl, { env: this.env, combat: C, audio: this.audio, camera: this.camera, fx: this.fx });
+    }
+    this.world.base.update(dt, cctx);
+    C.step(dt, cctx);
+  }
   simSpeedFactor() { return this.paused ? 0 : (this.simSpeed || 1); }
   // survivors: fire / water exposure while people are still aboard, and the top-bar counter
   _occupants(dt) {
@@ -524,6 +689,7 @@ class Game {
   }
   _warnings(dt) {
     const fm = this.ac.fm, t = fm.tel, W = [];
+    if (this.world.base.alert && !this.foot) W.push({ text: 'AA FIRE · BREAK', level: 'red' });
     const big = this.ac.big;
     const speak = (txt, key, gap) => this.audio.speak(txt, key, gap);
     if (fm.destroyed) { this.warnings = [{ text: 'HULL LOSS', level: 'red' }]; return; }
@@ -625,6 +791,7 @@ class Game {
       this.fragments.record(this.simTime);
       this.emergency.record(this.simTime);
       this.ac.flushDeform();
+      this._combat(dt, ctx);
       this._occupants(dt);
     }
     this.ac.sync(); this.ac.captureVisual();
@@ -639,9 +806,12 @@ class Game {
     this.last = now;
     if (!this.ac) return;
     const ac = this.ac, fm = ac.fm, I = this.input;
-    const inp = I.update(dtReal, this.rig.mode);
-    if (inp.dx || inp.dy) this.rig.drag(inp.dx, inp.dy);
-    if (inp.wheel) this.rig.wheel(inp.wheel);
+    const inp = I.update(dtReal, this.foot ? 'free' : this.rig.mode);
+    if (this.foot) { if (inp.dx || inp.dy) this.foot.look(inp.dx, inp.dy); }
+    else {
+      if (inp.dx || inp.dy) this.rig.drag(inp.dx, inp.dy);
+      if (inp.wheel) this.rig.wheel(inp.wheel);
+    }
     // terrain loading gate
     if (this.loadingWorld) {
       const p = this.world.terrain.update(ac.group.position, ac.group.position);
@@ -653,10 +823,11 @@ class Game {
     let simDt = 0;
     const running = !this.paused && !this.replayMode && !this.menuOpen && !this.loadingWorld;
     if (running) {
-      fm.ctl.pitch = I.pitch; fm.ctl.roll = I.roll; fm.ctl.yaw = I.yaw;
-      fm.ctl.throttle = I.throttle; fm.ctl.brake = I.brake;
+      if (this.foot) { fm.ctl.pitch = 0; fm.ctl.roll = 0; fm.ctl.yaw = 0; fm.ctl.throttle = 0; I.throttle = 0; fm.ctl.brake = 1; }
+      else { fm.ctl.pitch = I.pitch; fm.ctl.roll = I.roll; fm.ctl.yaw = I.yaw; fm.ctl.throttle = I.throttle; fm.ctl.brake = I.brake; }
       simDt = dtReal * this.simSpeed;
       this._physics(simDt, ctx);
+      this._combat(simDt, ctx);
       if (!fm.tel.onGround) this.airTime += simDt;
       this.emergency.update(simDt, { time: this.simTime, ac });
       this.replay.record(simDt, this.simTime, ac, this.debris.list);
@@ -686,13 +857,15 @@ class Game {
     ac.animate(simDt, ac.visual);
     // camera
     const target = this._target();
-    this.rig.update(dtReal, target, I.free);
+    if (this.foot) this.foot.updateCamera(this.camera, this.env, dtReal);
+    else this.rig.update(dtReal, target, I.free);
+    this.world.combat.draw(this.camera);
     if (this.rig.mode === 'free' && running === false && !this.replayMode) { /* free camera keeps working while paused */ }
     // world
     const big = ac.big;
     const SZ = ac.def.size || 40;
     const shadowSize = this.rig.mode === 'cockpit' ? SZ : this.rig.mode === 'chase' || this.rig.mode === 'orbit' ? SZ * 1.9 : SZ * 3;
-    const focus = this.rig.mode === 'free' || this.rig.mode === 'tower' || this.rig.mode === 'cinematic' ? ac.group.position.clone().lerp(this.camera.position, 0.3) : ac.group.position;
+    const focus = this.foot ? this.foot.pos : this.rig.mode === 'free' || this.rig.mode === 'tower' || this.rig.mode === 'cinematic' ? ac.group.position.clone().lerp(this.camera.position, 0.3) : ac.group.position;
     if (!running && !this.replayMode) this.emergency.crowd.draw();
     const { night } = this.world.update(dtReal, simDt, this.camera, this.rig.vel, focus, shadowSize, !running && !this.replayMode);
     const sky = this.world.sky;
@@ -720,9 +893,20 @@ class Game {
       this.hud.drawCockpitDisplay(ac.model.cockpitDisplay.canvas, fm.tel, fm);
       ac.model.cockpitDisplay.tex.needsUpdate = true;
     }
+    if (this.foot && !this.replayMode) {
+      const s = this.foot, a = s.ammo[s.weapon];
+      const near = this.world.base.nearestJet(s.pos, 10);
+      const ownD = Math.hypot(fm.pos.x - s.pos.x, fm.pos.z - s.pos.z);
+      const hint = near ? (isTouch ? 'ENTER: climb into the fighter' : 'F: climb into the fighter') : ownD < (ac.def.size || 20) * 0.55 + 4 ? (isTouch ? 'ENTER: get back in' : 'F: get back in') : '';
+      this.hud.drawFoot(dtReal, { weapon: s.W.name, mag: a.mag, res: a.res, reloading: s.reloadT > 0, hint, touch: this.touchShown, score: this.world.base.score, warnings: [] });
+      if (this.loadingWorld) return;
+      if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      return;
+    }
     const vs = fm.def.vspeeds;
     const flapIdx = fm.ctl.flapIndex;
     this.hud.draw(dtReal, this.replayMode ? null : {
+      weapons: ac.ammo ? { gun: ac.ammo.gun, missiles: ac.ammo.missiles, lock: this.lockTarget && this.lockTarget.alive ? this.lockTarget : null } : null,
       tel: fm.tel, fm, ac, camera: this.camera, cameraMode: this.rig.mode, warnings: this.warnings, simSpeed: this.simSpeed, paused: this.paused,
       touch: this.touchShown,
       vspeeds: { vs0: vs.vs0, vr: vs.vr, vref: vs.vref, vfe: vs.vfe[flapIdx] || vs.vmo, stallNow: vs.vs0 * (1 + (1 - fm.act.flaps) * 0.32) },

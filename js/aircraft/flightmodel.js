@@ -198,7 +198,7 @@ export class FlightModel extends RigidBody {
     a.spoiler = rate(a.spoiler, sp, 1.5 * hyd);
     // fuel
     let flow = 0;
-    for (const e of this.engines) if (e.alive && !e.failed) flow += e.fuelFlow * (0.15 + e.n1 * e.n1);
+    for (const e of this.engines) if (e.alive && !e.failed) flow += e.fuelFlow * (0.15 + e.n1 * e.n1) * (e.ab ? 3.5 : 1);
     if (mal.fuelLeak) flow += def.maxFuel / 1800;
     this.fuel = Math.max(0, this.fuel - flow * dt);
     // engines
@@ -244,7 +244,7 @@ export class FlightModel extends RigidBody {
       let pCmd;
       if (Math.abs(c.roll) > 0.04) { pCmd = c.roll * fd.maxP; f.bankHold = bank; }
       else {
-        let hold = clamp(f.bankHold, -33 * DEG, 33 * DEG);
+        let hold = fd.fighter ? f.bankHold : clamp(f.bankHold, -33 * DEG, 33 * DEG);
         if (Math.abs(bank) < 3 * DEG && Math.abs(f.bankHold) < 4 * DEG) hold = 0;
         f.bankHold = hold;
         pCmd = clamp((hold - bank) * 1.1, -fd.maxP, fd.maxP);
@@ -399,6 +399,9 @@ export class FlightModel extends RigidBody {
       let T = 0;
       if (e.type === 'jet') {
         T = e.failed ? -0.5 * rho * this.tel.tas * this.tel.tas * 0.35 : e.maxThrust * e.n1 * e.n1 * Math.pow(rho / 1.225, 0.75) * (1 - 0.28 * mach + 0.1 * mach * mach);
+        // afterburner: full throttle on an engine that has one
+        e.ab = !!e.abThrust && !e.failed && this.ctl.throttle > 0.96 && e.n1 > 0.95 && this.fuel > 0;
+        if (e.ab) T += (e.abThrust - e.maxThrust) * Math.pow(rho / 1.225, 0.7) * (1 + 0.25 * mach);
       } else {
         const V = Math.max(this.tel.tas, 8);
         const pw = (e.n1 - e.idle) / (1 - e.idle);

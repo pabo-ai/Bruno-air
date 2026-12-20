@@ -32,6 +32,7 @@ export class UI {
     $('#bPause').onclick = () => G.togglePause();
     $('#bReset').onclick = () => G.respawn();
     $('#bSnap').onclick = () => G.snapWings();
+    $('#bFoot').onclick = () => G.toggleFoot();
     $('#bFull').onclick = () => this.fullscreen();
     $('#bSound').onclick = () => G.toggleSound();
     this.setSound(G.settings.sound);
@@ -148,6 +149,9 @@ export class UI {
       const tg = (k, l) => `<label class="tg"><input type="checkbox" data-opt="${k}" ${S[k] ? 'checked' : ''}><span>${esc(l)}</span></label>`;
       h += tg('assist', 'Fly-by-wire assist (attitude hold, protections)') + tg('mouseYoke', 'Mouse yoke (mouse position = stick)') + tg('hud', 'Show HUD');
       h += '</div><h3>Emergency services</h3><div class="toggles">' + tg('autoDispatch', 'Dispatch automatically after a crash') + tg('autoEvacuate', 'Evacuate passengers automatically') + '</div>';
+      h += '<h3>Military base air defence</h3><div class="chips">';
+      for (const [k, l] of [['off', 'Off'], ['fighters', 'Fire at fighter jets'], ['all', 'Fire at every aircraft']]) h += chip('airDefence', k, l, S.airDefence === k);
+      h += '</div><p class="note">Anti-aircraft guns at the base shoot at you inside about 2.4 km once you are airborne. You can destroy them.</p>';
       h += '<h3>Sound</h3><div class="toggles">' + tg('sound', 'Sound effects') + tg('voice', 'Voice call-outs') + '</div>';
       h += `<label class="sl">Volume<input type="range" id="sVol" min="0" max="1" step="0.05" value="${S.volume}"></label>`;
       h += '<h3>Touch controls</h3><div class="chips">';
@@ -156,15 +160,17 @@ export class UI {
     } else if (this.tab === 'controls') {
       const rows = [
         ['W / S or ↑ / ↓', 'Pitch down / up'], ['A / D or ← / →', 'Roll'], ['Q / E', 'Rudder'], ['Shift / Z (or + / −)', 'Throttle up / down'],
-        ['F / V', 'Flaps extend / retract'], ['G', 'Landing gear'], ['B (hold)', 'Wheel brakes'], ['N', 'Parking brake'], ['Space', 'Speed brakes'],
+        ['F / V', 'Flaps extend / retract'], ['G', 'Landing gear'], ['B (hold)', 'Wheel brakes'], ['L', 'Parking brake'], ['Space', 'Speed brakes (fighter: fire gun)'],
+        ['Enter', 'Fighter: fire missile at the locked target'], ['I', 'Get out of / into the aircraft'],
         ['T', 'Toggle fly-by-wire assist'], ['[ / ]', 'Pitch trim (direct mode)'], ['X', 'Fire extinguisher'], ['C', 'Cycle camera'], ['O', 'Orbit / inspect camera'],
         ['Mouse drag / wheel', 'Look around / zoom'], ['M', 'Mouse yoke'], ['P', 'Pause'], ['R', 'Replay'], ['Backspace', 'Reset flight'],
         ['1 – 6', 'Simulation speed 0.1× – 4×'], ['H', 'Hide HUD'], ['Esc', 'Sandbox menu'],
         ['N', 'Snap the wings off'], ['K', 'Call emergency services'], ['J', 'Evacuate (deploy slides)'], ['U', 'Sound on / off'],
+        ['On foot: WASD / Shift / Space', 'Walk / run / jump'], ['On foot: mouse (click to lock)', 'Look, left click fires'], ['On foot: R / Q / 1 / 2', 'Reload / swap / rifle / pistol'], ['On foot: F', 'Climb into a jet or your aircraft'],
         ['Replay: Space', 'Play / pause'], ['Replay: ← / →', 'Scrub 2 s'], ['Replay: ↑ / ↓', 'Playback speed'],
       ];
       h += '<h3>Keyboard and mouse</h3><table class="keys">' + rows.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('') + '</table>';
-      h += '<h3>Touch (iPad)</h3><p class="note">Left pad flies the aircraft, right slider sets throttle, bottom slider is the rudder. Drag on the scene to look around and pinch to zoom. Gamepads are supported: left stick flies, triggers set throttle, A gear, X/Y flaps.</p>';
+      h += '<h3>Touch (iPad)</h3><p class="note">Left pad flies the aircraft, right slider sets throttle, bottom slider is the rudder. Drag on the scene to look around and pinch to zoom. Gamepads are supported: left stick flies, triggers set throttle, A gear, X/Y flaps. Fighter: GUN (hold) and MSL buttons. On foot: left pad walks, drag the scene to aim, FIRE / JUMP / RELOAD / SWAP / ENTER buttons.</p>';
     }
     body.innerHTML = h;
     this._bindMenu(body);

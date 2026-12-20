@@ -16,6 +16,9 @@ export class Input {
     this.gamepad = null;
     this.enabled = true;
     this.free = { f: 0, r: 0, u: 0 };
+    this.held = {};        // touch buttons held down (fire, gun, jump)
+    this.mouseDown = false; // left mouse button
+    this.pointerLocked = false;
     this._bind();
   }
   on(name, fn) { this.handlers[name] = fn; }
@@ -34,6 +37,8 @@ export class Input {
     const c = this.canvas;
     c.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') return;
+      if (e.button === 0) this.mouseDown = true;
+      this.emit('mousedown', e);
       this.drag.active = true; this.drag.x = e.clientX; this.drag.y = e.clientY;
       c.setPointerCapture(e.pointerId);
       this.emit('pointerdown');
@@ -42,9 +47,12 @@ export class Input {
       this.mouse.x = (e.clientX / innerWidth) * 2 - 1;
       this.mouse.y = (e.clientY / innerHeight) * 2 - 1;
       if (e.pointerType === 'touch') return;
+      if (this.pointerLocked) { this.drag.dx += e.movementX || 0; this.drag.dy += e.movementY || 0; return; }
       if (this.drag.active) { this.drag.dx += e.clientX - this.drag.x; this.drag.dy += e.clientY - this.drag.y; this.drag.x = e.clientX; this.drag.y = e.clientY; }
     });
-    c.addEventListener('pointerup', (e) => { if (e.pointerType !== 'touch') this.drag.active = false; });
+    c.addEventListener('pointerup', (e) => { if (e.pointerType !== 'touch') { this.drag.active = false; if (e.button === 0) this.mouseDown = false; } });
+    addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseDown = false; });
+    document.addEventListener('pointerlockchange', () => { this.pointerLocked = document.pointerLockElement === c; if (!this.pointerLocked) this.mouseDown = false; });
     c.addEventListener('wheel', (e) => { e.preventDefault(); this.wheel += Math.sign(e.deltaY); }, { passive: false });
     // touch on the 3D view: one finger orbits the camera, two fingers zoom
     c.addEventListener('touchstart', (e) => { e.preventDefault(); for (const t of e.changedTouches) this.touch.cam.set(t.identifier, { x: t.clientX, y: t.clientY }); this._pinch(e); }, { passive: false });
@@ -98,6 +106,12 @@ export class Input {
       T.rudder = v;
       rudKnob.style.transform = `translateX(${v * (r.width / 2 - 18)}px)`;
     }, () => { T.rudder = 0; rudKnob.style.transform = ''; });
+    root.querySelectorAll('[data-hold]').forEach((b) => {
+      const k = b.dataset.hold;
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); T.active = true; this.held[k] = true; });
+      const up = () => { this.held[k] = false; };
+      b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
+    });
     root.querySelectorAll('[data-act]').forEach((b) => {
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); T.active = true; const a = b.dataset.act; if (a === 'brake') this.brakeHeld = true; else this.emit('action', a); });
       const up = () => { if (b.dataset.act === 'brake') this.brakeHeld = false; };
@@ -105,6 +119,8 @@ export class Input {
     });
   }
 
+  lockPointer() { try { if (!this.pointerLocked && this.canvas.requestPointerLock) this.canvas.requestPointerLock(); } catch (e) { /* not available (iPad) */ } }
+  unlockPointer() { try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) { /* ignore */ } }
   // returns consumed camera drag/zoom and updates controls
   update(dt, mode) {
     const k = this.keys;

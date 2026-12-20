@@ -703,6 +703,93 @@ const CT10 = {
   ],
 };
 
-export const AIRCRAFT = { mj200: MJ200, mj900: MJ900, mj350: MJ350, ct72: CT72, vx7: VX7, ct10: CT10, k1: K1 };
-export const AIRCRAFT_LIST = [MJ200, MJ350, MJ900, CT72, VX7, CT10, K1];
+// ---------------------------------------------------------------- AF-9 Stinger
+// Fictional single-engine multirole fighter (lightweight fighter class).
+const AF9 = {
+  id: 'af9',
+  big: false, scale: 0.4, size: 16, military: true,
+  pax: 0, crew: 1,
+  spawn: { toFlaps: 1, finalThrottle: 0.55, patternSpeed: 110, patternThrottle: 0.62, cruiseSpeed: 230, cruiseThrottle: 0.72 },
+  name: 'Aerodyne AF-9 Stinger',
+  role: 'Single-engine fighter jet',
+  blurb: '12 t, afterburning turbofan, 9 g, 20 mm cannon and four missiles. Space: gun, Enter: missile.',
+  livery: { base: '#8c949b', stripe: '#8c949b', accent: '#6c747b', tail: '#7a8289', name: '', reg: 'AF-0921', military: true },
+  fuel: 3000, maxFuel: 3200,
+  inertia: [7.6e4, 8.6e4, 1.3e4],
+  vspeeds: { vs0: 115, vr: 150, vref: 145, vmo: 800, vfe: [800, 400] },
+  maxBank: 400,
+  limits: { pos: 9.5, neg: -3.5 },
+  fbw: { maxP: 4.0, maxQ: 0.5, qRef: 3500, alphaProt: 25 * D2, kp: 2.2, ki: 1.6, rollKp: 1.6, fighter: true },
+  flaps: { detents: [0, 1], labels: ['UP', 'DN'], rate: 0.6 },
+  gearTime: 4,
+  chase: { dist: 22, height: 4.5 },
+  cockpitEye: [0, 0.72, -3.95],
+  sound: { type: 'jet' },
+  armament: {
+    gun: { rounds: 510, rate: 100, speed: 1050, dmg: 10, muzzle: [-0.7, 0.32, -3.4] },
+    missiles: { pylons: [[-4.78, -0.05, 2.45], [4.78, -0.05, 2.45], [-3.2, -0.45, 1.05], [3.2, -0.45, 1.05]] },
+  },
+  model: {
+    fuselage: {
+      segments: 28,
+      stations: tube(-7.6, 7.4, 0.66, 0.76, 4.6, 3.2, 0.12, 0, {
+        prof: [[0, 0], [0.05, 0.12], [0.14, 0.28], [0.28, 0.46], [0.45, 0.63], [0.64, 0.79], [0.82, 0.92], [1, 1]],
+        drop: 0.08, wExp: 1.05,
+      }),
+      sections: [
+        { part: 'nose', z0: -7.6, z1: -5.2 }, { part: 'center', z0: -5.2, z1: 2.6 }, { part: 'tail', z0: 2.6, z1: 7.4 },
+      ],
+      windows: null,
+      canopy: { z0: -5.1, z1: -2.1, y: 0.5, w: 0.44, h: 0.56 },
+      doors: [],
+    },
+    fairings: [
+      { part: 'center', c: [0, -0.6, -1.4], r: [0.58, 0.48, 4.2], mat: 'belly' },
+      { part: 'center', c: [0, 0.05, 0.4], r: [1.25, 0.32, 3.6], mat: 'paint' },
+    ],
+    wings: [{
+      side: 1, y0: -0.12, dihedral: -1 * D2, thick: [0.05, 0.045, 0.04],
+      stations: [[0.6, -2.85, 5.6], [2.3, -0.15, 3.0], [4.75, 2.1, 1.15]],
+      split: 2.3,
+      winglet: null,
+      flaps: [[0.9, 2.2, 0.76]],
+      ailerons: [[2.5, 4.4, 0.74]],
+      spoilers: [],
+    }],
+    hstab: { y0: -0.1, dihedral: -6 * D2, stations: [[0.6, 5.2, 2.2], [2.9, 6.6, 0.85]], elevFrac: 0.92, thick: 0.05 },
+    vfin: { stations: [[0.55, 3.4, 3.4], [3.4, 6.0, 1.2]], rudFrac: 0.33, thick: 0.05 },
+    engines: [{ part: 'tail', kind: 'internal', pos: [0, 0.02, 7.4], r: 0.5, len: 1.4 }],
+  },
+  parts: [
+    { id: 'center', parent: null, mass: 4300, c: [0, -0.1, -1.4], health: 110, crush: 3.0, fragility: 1.0 },
+    { id: 'nose', parent: 'center', mass: 450, c: [0, -0.05, -6.2], health: 45, crush: 2.5, fragility: 1.2 },
+    { id: 'tail', parent: 'center', mass: 2300, c: [0, 0.0, 4.6], health: 80, crush: 2.8, fragility: 1.1 },
+    { id: 'vfin', parent: 'tail', mass: 180, c: [0, 2.0, 5.2], health: 35, crush: 2, fragility: 1.4 },
+    { id: 'hstabL', parent: 'tail', mass: 140, c: [-1.8, -0.2, 6.1], health: 30, crush: 2, fragility: 1.5 },
+    { id: 'hstabR', parent: 'tail', mass: 140, c: [1.8, -0.2, 6.1], health: 30, crush: 2, fragility: 1.5 },
+    { id: 'wingLI', parent: 'center', mass: 380, c: [-1.5, -0.12, -0.05], health: 70, crush: 3, fragility: 1.0, fuel: 0.7 },
+    { id: 'wingRI', parent: 'center', mass: 380, c: [1.5, -0.12, -0.05], health: 70, crush: 3, fragility: 1.0, fuel: 0.7 },
+    { id: 'wingLO', parent: 'wingLI', mass: 160, c: [-3.5, -0.15, 1.75], health: 45, crush: 2.2, fragility: 1.3, fuel: 0.3 },
+    { id: 'wingRO', parent: 'wingRI', mass: 160, c: [3.5, -0.15, 1.75], health: 45, crush: 2.2, fragility: 1.3, fuel: 0.3 },
+    { id: 'gearN', parent: 'center', mass: 80, c: [0, -1.3, -4.6], health: 28, crush: 6, fragility: 0.8, gear: true },
+    { id: 'gearL', parent: 'center', mass: 140, c: [-1.15, -1.3, 0.5], health: 35, crush: 6, fragility: 0.8, gear: true },
+    { id: 'gearR', parent: 'center', mass: 140, c: [1.15, -1.3, 0.5], health: 35, crush: 6, fragility: 0.8, gear: true },
+  ],
+  surfaces: [
+    ...wingSurf({ ix: 1.45, iy: -0.12, iz: -0.4, ia: 8.5, ic: 3.9, ox: 3.5, oy: -0.15, oz: 1.3, oa: 5.5, oc: 2.0, dh: -1, cla: 3.9, cl0: 0.04, stall: 24, k: 0.12, fg: 0.12, fst: 0.1, ofg: 0.06, ofst: 0.05, ag: 0.12 }),
+    ...tailSurf({ hx: 1.8, hy: -0.15, hz: 6.0, ha: 3.0, hc: 1.5, hcl0: 0, eg: -0.55, vy: 1.9, vz: 5.1, va: 5.2, vc: 2.3, rg: 0.25 }),
+  ],
+  bodyDrag: { fwd: 0.85, side: 14, vert: 18, part: 'center' },
+  engines: [
+    { id: 'E', part: 'tail', pos: [0, 0.02, 6.6], type: 'jet', maxThrust: 76000, abThrust: 127000, idle: 0.2, spool: 0.9, fuelFlow: 0.9 },
+  ],
+  gears: [
+    { id: 'N', part: 'gearN', attach: [0, -0.55, -4.8], ext: 1.25, travel: 0.2, r: 0.3, k: 1.4e5, c: 1.4e4, steer: 55 * D2, brake: false, maxSink: 6.5, width: 0.2 },
+    { id: 'L', part: 'gearL', attach: [-1.2, -0.6, 0.45], ext: 1.15, travel: 0.25, r: 0.36, k: 3.2e5, c: 2.8e4, steer: 0, brake: true, maxSink: 6.5, width: 0.24 },
+    { id: 'R', part: 'gearR', attach: [1.2, -0.6, 0.45], ext: 1.15, travel: 0.25, r: 0.36, k: 3.2e5, c: 2.8e4, steer: 0, brake: true, maxSink: 6.5, width: 0.24 },
+  ],
+};
+
+export const AIRCRAFT = { mj200: MJ200, mj900: MJ900, mj350: MJ350, ct72: CT72, vx7: VX7, ct10: CT10, af9: AF9, k1: K1 };
+export const AIRCRAFT_LIST = [MJ200, MJ350, MJ900, CT72, VX7, CT10, AF9, K1];
 

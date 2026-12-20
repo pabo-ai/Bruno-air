@@ -11,6 +11,10 @@ Symulator lotów i katastrof 3D działający w przeglądarce: fizyka lotu, uszko
 - **Corvid CT-72**: regionalny turbośmigłowiec z usterzeniem T (20 t)
 - **Vireo VX-7**: prywatny odrzutowiec z silnikami z tyłu (16 t, 9 miejsc)
 - **Corvid CT-10**: jednosilnikowy turbośmigłowiec (4,7 t, 8 miejsc)
+- **Aerodyne AF-9 Stinger**: myśliwiec z dopalaczem, działkiem i czterema rakietami
+
+## Baza wojskowa
+Po drugiej stronie pasa: schrony z myśliwcami, hangar, wieża, koszary, paliwo, radar, ogrodzenie, działka przeciwlotnicze (strzelają do myśliwców, można je wyłączyć w Ustawieniach), uzbrojeni wartownicy, strzelnica, ciężarówki i drony-cele. Start „Military base, on foot” stawia cię na nogach: karabin i pistolet, a do każdego myśliwca można wsiąść (F / ENTER). Przycisk **Get out** wysiada z samolotu po zatrzymaniu.
 - **Kestrel K-1**: lekki samolot szkolny
 
 ## Katastrofy

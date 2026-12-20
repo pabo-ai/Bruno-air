@@ -29,6 +29,8 @@ export const MAPS = {
     lakes: [{ x: -9000, z: 3000, r: 1500, level: 160 }],
     spawns: {
       runway: { label: 'Runway 09, ready for takeoff' },
+      shelter: { label: 'Military base: fighter in a shelter' },
+      base: { label: 'Military base, on foot' },
       final: { label: '8 km final, gear and flaps down', dist: 8000, alt: 460 },
       pattern: { label: 'Downwind, 1,500 ft', alt: 460 },
       cruise: { label: 'Cruise over the island, 9,000 ft', pos: [-15000, 2750, 15000], hdg: 45 },
@@ -66,6 +68,8 @@ export const MAPS = {
     lakes: [{ x: -5200, z: 6500, r: 2200, level: 620 }],
     spawns: {
       runway: { label: 'Runway 12, ready for takeoff' },
+      shelter: { label: 'Military base: fighter in a shelter' },
+      base: { label: 'Military base, on foot' },
       final: { label: '8 km final through the valley', dist: 8000, alt: 1100 },
       pattern: { label: 'Downwind over the valley', alt: 1150 },
       cruise: { label: 'High over the peaks, 13,000 ft', pos: [-14000, 4000, -14000], hdg: 135 },
@@ -103,6 +107,8 @@ export const MAPS = {
     lakes: [],
     spawns: {
       runway: { label: 'Runway 16, ready for takeoff' },
+      shelter: { label: 'Military base: fighter in a shelter' },
+      base: { label: 'Military base, on foot' },
       final: { label: '8 km final over the desert', dist: 8000, alt: 520 },
       pattern: { label: 'Downwind, 1,500 ft', alt: 520 },
       cruise: { label: 'Cruise over the mesas, 8,000 ft', pos: [-20000, 2450, 10000], hdg: 70 },

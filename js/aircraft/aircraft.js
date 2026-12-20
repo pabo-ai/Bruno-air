@@ -52,6 +52,7 @@ export class Aircraft {
     for (let i = 0; i < f.engines.length; i++) v.n1[i] = f.engines[i].alive ? f.engines[i].n1 : 0;
     for (let i = 0; i < f.gears.length; i++) { v.comp[i] = f.gears[i].comp; v.wheel[i] = f.gears[i].angle; }
     v.steer = f.gears[0].steerAngle || 0;
+    v.ab = f.engines.map((e) => !!e.ab);
     return v;
   }
 
@@ -84,6 +85,11 @@ export class Aircraft {
       e.fan.rotation.z = this.fanAngle[i];
       if (e.disc) e.disc.material.opacity = clamp((n1 - 0.25) * 0.35, 0, 0.16);
       if (e.disc) e.fan.visible = n1 < 0.55;
+      if (e.ab) {
+        const on = !!(v.ab && v.ab[i]);
+        e.ab.visible = on;
+        if (on) { const f = 0.85 + Math.random() * 0.3; e.ab.scale.set(1, 1, f); }
+      }
     });
     // lights
     this.lightClock += dt;

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 
 export const CAMERA_MODES = ['chase', 'cockpit', 'orbit', 'tower', 'free', 'cinematic'];
-export const CAMERA_LABELS = { chase: 'Chase', cockpit: 'Cockpit', orbit: 'Orbit / inspect', tower: 'Flyby', free: 'Free camera', cinematic: 'Cinematic' };
+export const CAMERA_LABELS = { foot: 'On foot', chase: 'Chase', cockpit: 'Cockpit', orbit: 'Orbit / inspect', tower: 'Flyby', free: 'Free camera', cinematic: 'Cinematic' };
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
 

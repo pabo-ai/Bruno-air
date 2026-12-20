@@ -31,6 +31,7 @@ export class HUD {
     const t = s.tel, fm = s.fm;
     const elecFail = fm.mal.electrical && Math.sin(this.blink * 23) > 0.6;
     if (elecFail) return;
+    if (s.weapons) this._weapons(s);
     const compact = W < 760;
     const cx = W / 2, cy = H * 0.46;
     const scale = Math.min(W, H) / 900;
@@ -318,7 +319,7 @@ export class HUD {
     g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h + 22, 10) : g.rect(x, y, w, h + 22); g.fill();
     this._label(x + w / 2, y + 12, 'STRUCTURE', C.dim, 11);
     // top-view: x right -> screen x, z forward -> screen up
-    const big = !!fm.def.big;
+    const big = true; // the diagram is drawn from each aircraft's own geometry
     const M = fm.def.model;
     const len = M.fuselage.stations[M.fuselage.stations.length - 1][0] - M.fuselage.stations[0][0];
     const W0 = M.wings[0], spanR = W0.stations[W0.stations.length - 1][0];
@@ -361,6 +362,7 @@ export class HUD {
         draw('hstab' + S, panel(H.stations, H.stations[0][0], H.stations[H.stations.length - 1][0], s2));
       }
       for (const E of M.engines) {
+        if (E.kind === 'internal' || (E.kind === 'prop' && !E.nacelle)) continue;
         const r = E.nacelle ? E.nacelle.r : E.r, L = E.nacelle ? E.nacelle.len : E.len;
         const z0 = E.nacelle ? E.pos[2] - 0.2 : E.pos[2] - L * 0.45;
         draw(E.part, [[E.pos[0] - r, z0], [E.pos[0] + r, z0], [E.pos[0] + r * 0.8, z0 + L], [E.pos[0] - r * 0.8, z0 + L]]);
@@ -380,6 +382,61 @@ export class HUD {
     }
   }
 
+  // fighter: ammo readout and the missile seeker's lock box
+  _weapons(s) {
+    const g = this.g, W = innerWidth, H = innerHeight, w = s.weapons;
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 3;
+    g.font = `800 15px ${this.mono}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = w.gun > 0 ? C.ok : C.red;
+    g.fillText(`GUN ${w.gun}   MSL ${w.missiles}`, W / 2, H - (s.touch ? 250 : 70));
+    if (w.lock) {
+      const p = w.lock.pos.clone().project(s.camera);
+      if (p.z < 1 && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2) {
+        const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
+        const on = Math.floor(this.blink * 6) % 2 === 0;
+        g.strokeStyle = on ? C.red : C.amber; g.lineWidth = 2;
+        const r = 18;
+        g.beginPath();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * r, y + sy * r * 0.45); g.lineTo(x + sx * r, y + sy * r); g.lineTo(x + sx * r * 0.45, y + sy * r); }
+        g.stroke();
+        g.fillStyle = C.red; g.font = `800 11px ${this.font}`;
+        g.fillText('LOCK ' + (w.lock.name || ''), x, y + r + 12);
+      }
+    }
+    g.restore();
+  }
+  // on foot: weapon, ammo, prompts
+  drawFoot(dt, s) {
+    const g = this.g, W = innerWidth, H = innerHeight;
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (!this.visible) return;
+    this.blink += dt;
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 3;
+    const x = s.touch ? 200 : 20, y = H - 92;
+    g.fillStyle = C.panel;
+    g.beginPath(); g.roundRect ? g.roundRect(x, y, 200, 72, 12) : g.rect(x, y, 200, 72); g.fill();
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillStyle = C.dim; g.font = `700 12px ${this.font}`;
+    g.fillText(s.weapon, x + 14, y + 18);
+    g.fillStyle = s.mag === 0 ? C.red : C.ink; g.font = `800 28px ${this.mono}`;
+    g.fillText(String(s.mag), x + 14, y + 48);
+    g.fillStyle = C.dim; g.font = `600 15px ${this.mono}`;
+    g.fillText('/ ' + s.res, x + 70, y + 51);
+    if (s.reloading) { g.fillStyle = C.amber; g.font = `800 12px ${this.font}`; g.fillText('RELOADING', x + 120, y + 18); }
+    if (s.hint) {
+      g.textAlign = 'center'; g.font = `700 15px ${this.font}`;
+      const tw = g.measureText(s.hint).width + 28;
+      g.fillStyle = C.panel;
+      g.beginPath(); g.roundRect ? g.roundRect(W / 2 - tw / 2, H * 0.62, tw, 32, 8) : g.rect(W / 2 - tw / 2, H * 0.62, tw, 32); g.fill();
+      g.fillStyle = C.ink; g.fillText(s.hint, W / 2, H * 0.62 + 16);
+    }
+    if (s.score) { g.textAlign = 'right'; g.fillStyle = C.ink; g.font = `700 13px ${this.font}`; g.fillText('Targets hit: ' + s.score, W - 20, 80); }
+    g.restore();
+    if (s.warnings && s.warnings.length) this._warnings(s, W < 760);
+  }
   _warnings(s, compact) {
     const g = this.g, W = innerWidth;
     const list = s.warnings;

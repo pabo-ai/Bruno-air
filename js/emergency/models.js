@@ -272,6 +272,8 @@ export class Crowd {
     this._m = new THREE.Matrix4(); this._b = new THREE.Matrix4(); this._t = new THREE.Matrix4(); this._r = new THREE.Matrix4();
     this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1); this._c = new THREE.Color();
     this.Y = new THREE.Vector3(0, 1, 0);
+    this.X = new THREE.Vector3(1, 0, 0);
+    this._tq = new THREE.Quaternion();
   }
   add(p) {
     if (this.list.length >= this.max) return null;
@@ -287,6 +289,7 @@ export class Crowd {
       if (p.visible === false) continue;
       const i = n++;
       this._q.setFromAxisAngle(this.Y, p.yaw);
+      if (p.tilt) this._q.multiply(this._tq.setFromAxisAngle(this.X, p.tilt)); // fallen over
       this._p.set(p.x, p.y, p.z);
       this._b.compose(this._p, this._q, this._s.setScalar(p.scale || 1));
       const sw = p.pose === 'walk' ? Math.sin(p.phase) * 0.7 : 0;
