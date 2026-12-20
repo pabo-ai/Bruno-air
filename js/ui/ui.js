@@ -166,7 +166,7 @@ export class UI {
         ['Mouse drag / wheel', 'Look around / zoom'], ['M', 'Mouse yoke'], ['P', 'Pause'], ['R', 'Replay'], ['Backspace', 'Reset flight'],
         ['1 – 6', 'Simulation speed 0.1× – 4×'], ['H', 'Hide HUD'], ['Esc', 'Sandbox menu'],
         ['N', 'Snap the wings off'], ['K', 'Call emergency services'], ['J', 'Evacuate (deploy slides)'], ['U', 'Sound on / off'],
-        ['On foot: WASD / Shift / Space', 'Walk / run / jump'], ['On foot: mouse (click to lock)', 'Look, left click fires'], ['On foot: R / Q / 1 / 2', 'Reload / swap / rifle / pistol'], ['On foot: F', 'Climb into a jet or your aircraft'],
+        ['On foot: WASD / Shift / Space', 'Walk / run / jump'], ['On foot: mouse (click to lock)', 'Look, left click fires'], ['On foot: R / Q / 1 / 2 / 3', 'Reload / swap / rifle / pistol / rocket launcher'], ['On foot: F', 'Climb into a jet or your aircraft'],
         ['Replay: Space', 'Play / pause'], ['Replay: ← / →', 'Scrub 2 s'], ['Replay: ↑ / ↓', 'Playback speed'],
       ];
       h += '<h3>Keyboard and mouse</h3><table class="keys">' + rows.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('') + '</table>';

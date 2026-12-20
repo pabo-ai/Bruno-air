@@ -8,7 +8,9 @@ const _v = new V3(), _w = new V3(), _f = new V3(), _r = new V3();
 const WEAPONS = {
   rifle: { name: 'RIFLE', auto: true, rate: 11, dmg: 30, speed: 720, mag: 30, reserve: 210, spread: 0.008, recoil: 0.006, reload: 2.1, sound: 'rifle' },
   pistol: { name: 'PISTOL', auto: false, rate: 6, dmg: 22, speed: 360, mag: 15, reserve: 90, spread: 0.012, recoil: 0.016, reload: 1.4, sound: 'pistol' },
+  rocket: { name: 'ROCKET', auto: false, rate: 1, dmg: 450, speed: 60, mag: 1, reserve: 8, spread: 0.004, recoil: 0.04, reload: 2.6, sound: 'missile', rocket: true },
 };
+const ORDER = ['rifle', 'pistol', 'rocket'];
 
 function makeSoldier() {
   const camo = new THREE.MeshStandardMaterial({ color: 0x4b5320, roughness: 0.85 });
@@ -49,11 +51,21 @@ function makeSoldier() {
   mk(new THREE.BoxGeometry(0.035, 0.05, 0.2), black, pistol, 0, 0.04, -0.03);
   const pg = mk(new THREE.BoxGeometry(0.035, 0.12, 0.05), black, pistol, 0, -0.03, 0.04); pg.rotation.x = 0.25;
   pistol.position.set(0.05, 1.38, -0.55);
-  g.add(rifle, pistol);
+  // shoulder-fired rocket launcher: olive tube with grips and a sight
+  const olive = new THREE.MeshStandardMaterial({ color: 0x4f5a2e, roughness: 0.7 });
+  const rocket = new THREE.Group();
+  mk(new THREE.CylinderGeometry(0.075, 0.075, 1.1, 12).rotateX(Math.PI / 2), olive, rocket, 0, 0, -0.05);
+  mk(new THREE.CylinderGeometry(0.1, 0.075, 0.14, 12).rotateX(Math.PI / 2), black, rocket, 0, 0, -0.62);
+  mk(new THREE.CylinderGeometry(0.09, 0.075, 0.1, 12).rotateX(Math.PI / 2), black, rocket, 0, 0, 0.52);
+  mk(new THREE.BoxGeometry(0.04, 0.12, 0.05), black, rocket, 0, -0.12, -0.15);
+  mk(new THREE.BoxGeometry(0.04, 0.12, 0.05), black, rocket, 0, -0.12, 0.12);
+  mk(new THREE.BoxGeometry(0.05, 0.06, 0.08), black, rocket, -0.1, 0.06, -0.2);
+  rocket.position.set(0.2, 1.62, -0.1);
+  g.add(rifle, pistol, rocket);
   const flash = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
   flash.visible = false;
   g.add(flash);
-  return { g, legs, arms, rifle, pistol, flash };
+  return { g, legs, arms, rifle, pistol, rocket, flash };
 }
 
 export class Soldier {
@@ -66,7 +78,7 @@ export class Soldier {
     this.yaw = yaw; this.pitch = 0;
     this.onGround = false;
     this.weapon = 'rifle';
-    this.ammo = { rifle: { mag: 30, res: 210 }, pistol: { mag: 15, res: 90 } };
+    this.ammo = { rifle: { mag: 30, res: 210 }, pistol: { mag: 15, res: 90 }, rocket: { mag: 1, res: 8 } };
     this.reloadT = 0; this.cool = 0; this.flashT = 0;
     this.phase = 0; this.wasFiring = false;
     this.camPos = null;
@@ -74,9 +86,16 @@ export class Soldier {
     this._setWeaponVisible();
   }
   get W() { return WEAPONS[this.weapon]; }
-  _setWeaponVisible() { this.m.rifle.visible = this.weapon === 'rifle'; this.m.pistol.visible = this.weapon === 'pistol'; }
-  swap(audio) { if (this.reloadT > 0) return; this.weapon = this.weapon === 'rifle' ? 'pistol' : 'rifle'; this._setWeaponVisible(); audio && audio.gun('click'); }
-  select(w, audio) { if (this.weapon !== w) this.swap(audio); }
+  get wp() { return this.m[this.weapon]; }
+  _setWeaponVisible() { for (const w of ORDER) this.m[w].visible = this.weapon === w; }
+  swap(audio) { this.select(ORDER[(ORDER.indexOf(this.weapon) + 1) % ORDER.length], audio); }
+  select(w, audio) {
+    if (this.weapon === w || !WEAPONS[w]) return;
+    this.reloadT = 0;
+    this.weapon = w; this._setWeaponVisible(); audio && audio.gun('click');
+    const a = this.ammo[w];
+    if (a.mag === 0 && a.res > 0) this.reload(audio);
+  }
   reload(audio) {
     const a = this.ammo[this.weapon], W = this.W;
     if (this.reloadT > 0 || a.mag >= W.mag || a.res <= 0) return;
@@ -122,8 +141,7 @@ export class Soldier {
     this.m.g.position.copy(this.pos);
     this.m.g.rotation.y = this.yaw;
     this.m.arms.rotation.x = clamp(-this.pitch * 0.6, -0.6, 0.6);
-    const wp = this.weapon === 'rifle' ? this.m.rifle : this.m.pistol;
-    wp.rotation.x = this.m.arms.rotation.x;
+    this.wp.rotation.x = this.weapon === 'rocket' ? -this.pitch * 0.9 : this.m.arms.rotation.x;
     // ---- reload / fire
     const a = this.ammo[this.weapon], W = this.W;
     if (this.reloadT > 0) {
@@ -145,9 +163,9 @@ export class Soldier {
   }
 
   muzzleWorld(out) {
-    const wp = this.weapon === 'rifle' ? this.m.rifle : this.m.pistol;
+    const wp = this.wp;
     wp.updateWorldMatrix(true, false);
-    return out.set(0, 0.03, this.weapon === 'rifle' ? -0.75 : -0.15).applyMatrix4(wp.matrixWorld);
+    return out.set(0, this.weapon === 'rocket' ? 0 : 0.03, this.weapon === 'rifle' ? -0.75 : this.weapon === 'rocket' ? -0.75 : -0.15).applyMatrix4(wp.matrixWorld);
   }
 
   _shoot(camera, combat, env, audio, ctx) {
@@ -169,14 +187,19 @@ export class Soldier {
     const dir = aim.sub(muzzle).normalize();
     dir.x += (Math.random() - 0.5) * spread; dir.y += (Math.random() - 0.5) * spread; dir.z += (Math.random() - 0.5) * spread;
     dir.normalize();
-    combat.fire({ owner: 'foot', p: muzzle, v: dir.multiplyScalar(W.speed), dmg: W.dmg, life: 2.5, tracer: this.weapon === 'rifle' ? Math.random() < 0.5 : false, color: [1, 0.8, 0.45], size: 0.45 });
+    if (W.rocket) {
+      // slow unguided rocket: kicks out, then its motor burns for a second
+      combat.launchMissile(muzzle, new V3(), dir, null, 'foot', ctx.fx, { boost: 55, thrust: 160, burn: 1.1, maxSpeed: 230, radius: 18, dmg: W.dmg, size: 1.3, life: 7, scale: 1.5 });
+      // back-blast
+      if (ctx.fx) { const bb = muzzle.clone().addScaledVector(dir, -1.6); for (let i = 0; i < 6; i++) ctx.fx.smokePuff(bb.x, bb.y, bb.z, -dir.x * 6 + (Math.random() - 0.5) * 2, 0.5, -dir.z * 6 + (Math.random() - 0.5) * 2, 0.8, 4, 2.5, [0.75, 0.74, 0.72], 0.6); }
+    } else combat.fire({ owner: 'foot', p: muzzle, v: dir.multiplyScalar(W.speed), dmg: W.dmg, life: 2.5, tracer: this.weapon === 'rifle' ? Math.random() < 0.5 : false, color: [1, 0.8, 0.45], size: 0.45 });
     this.pitch = clamp(this.pitch + W.recoil, -1.25, 1.2);
     this.yaw += (Math.random() - 0.5) * W.recoil * 0.5;
     this.m.flash.position.copy(this.m.g.worldToLocal(muzzle.clone()));
     this.m.flash.visible = true; this.flashT = 0.05;
     ctx.fx && ctx.fx.spark(muzzle.x, muzzle.y, muzzle.z, dir.x * 0.02, 0.5, dir.z * 0.02, 0.08);
     audio && audio.gun(W.sound, 0);
-    ctx.camera && ctx.camera.shake && ctx.camera.shake(this.weapon === 'rifle' ? 0.05 : 0.08);
+    ctx.camera && ctx.camera.shake && ctx.camera.shake(this.weapon === 'rifle' ? 0.05 : this.weapon === 'rocket' ? 0.3 : 0.08);
   }
 
   // over-the-shoulder camera

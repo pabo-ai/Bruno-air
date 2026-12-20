@@ -10,6 +10,8 @@ import { Airport, City, ObstacleIndex } from './structures.js';
 import { WindField } from '../physics/atmosphere.js';
 import { MilitaryBase } from './base.js';
 import { Combat } from '../combat/combat.js';
+import { ParkedPlanes } from './apron.js';
+import { CityLife } from './traffic.js';
 
 export class World {
   constructor(renderer, scene, map, quality, audio) {
@@ -29,6 +31,9 @@ export class World {
     this.city = new City(scene, map, this.terrain.fn, this.obstacles, quality);
     this.combat = new Combat(scene, quality);
     this.base = new MilitaryBase(scene, map, this.obstacles, this.combat, quality);
+    this.parked = new ParkedPlanes(scene, map, this.combat);
+    this.life = new CityLife(scene, map, this.city, this.combat, quality);
+    this.fragments = null;
     this.wind = new WindField(map.seed + 4);
     this.hours = 10;
     this.cycle = 0; // hours per real minute
@@ -73,14 +78,23 @@ export class World {
   destroyBuilding(b, pos, vel, silent) {
     if (!b.alive || b.kind !== 'building') return;
     this.destroyedBuildings.add(b.id);
-    this.city.destroy(b);
+    this.city.destroy(b, silent || !this.fx);
     if (silent || !this.fx) return;
+    this.alarm(new THREE.Vector3(b.cx, b.cy, b.cz), 220);
     const fx = this.fx;
     const p = new THREE.Vector3(b.cx, b.cy + Math.min(b.h, 30) * 0.5, b.cz);
     const k = Math.min(3, b.h / 30 + 0.6);
     for (let i = 0; i < 40 * k; i++) fx.smokePuff(p.x + (Math.random() - 0.5) * b.hx * 2, b.cy + Math.random() * b.h * 0.7, p.z + (Math.random() - 0.5) * b.hz * 2, (Math.random() - 0.5) * 8 + (vel ? vel.x * 0.1 : 0), Math.random() * 6, (Math.random() - 0.5) * 8 + (vel ? vel.z * 0.1 : 0), 5 + Math.random() * 8, 3, 8 + Math.random() * 10, [0.6, 0.58, 0.55], 0.8);
     for (let i = 0; i < 30 * k; i++) fx.chunks.add(p.x + (Math.random() - 0.5) * b.hx, b.cy + Math.random() * b.h * 0.5, p.z + (Math.random() - 0.5) * b.hz, (Math.random() - 0.5) * 18 + (vel ? vel.x * 0.25 : 0), Math.random() * 12, (Math.random() - 0.5) * 18 + (vel ? vel.z * 0.25 : 0), 0.4 + Math.random() * 1.4, 0x8a8a85, 25);
   }
+  // something loud or dangerous happened at p: people within r run
+  alarm(p, r) { if (this.life) this.life.alarm(p, r); }
+  // per-frame city life and crumbling buildings (sim time step)
+  updateLife(dt, ctx) {
+    this.city.animate(dt, this.fx, this.fragments, ctx.time);
+    this.life.update(dt, ctx);
+  }
+  resetLife() { this.parked.reset(); this.life.reset(); }
   destroyBuildingById(id, silent) {
     const b = this.city.buildings.find((x) => x.id === id);
     if (b) this.destroyBuilding(b, null, null, silent);
@@ -125,6 +139,8 @@ export class World {
     this.airport.dispose();
     this.city.dispose();
     this.base.dispose();
+    this.parked.dispose();
+    this.life.dispose();
     this.combat.clear();
   }
 }

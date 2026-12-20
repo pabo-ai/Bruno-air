@@ -50,14 +50,17 @@ export class Combat {
     return b;
   }
 
-  launchMissile(p, v, dir, target, owner, fx) {
+  // o (optional): {boost, thrust, burn, maxSpeed, radius, dmg, size, scale} for rockets other than the air-to-air missile
+  launchMissile(p, v, dir, target, owner, fx, o = {}) {
     const mesh = new THREE.Mesh(this.missileGeo, this.missileMat);
     mesh.position.copy(p);
+    if (o.scale) mesh.scale.setScalar(o.scale);
     this.scene.add(mesh);
-    const m = { p: p.clone(), v: v.clone().addScaledVector(dir, 25), dir: dir.clone().normalize(), target, owner, life: 14, age: 0, mesh, alive: true };
+    const m = { p: p.clone(), v: v.clone().addScaledVector(dir, o.boost ?? 25), dir: dir.clone().normalize(), target, owner, life: o.life || 14, age: 0, mesh, alive: true,
+      thrust: o.thrust ?? 260, burn: o.burn ?? 3.2, maxSpeed: o.maxSpeed ?? 900, radius: o.radius ?? 22, dmg: o.dmg ?? 140, size: o.size ?? 1.1 };
     if (fx) {
       m.smoke = fx.addEmitter({ kind: 'smoke', getPos: (out) => { out.copy(m.p); return m.alive; }, rate: 45, intensity: 1, size: 0.7, color: [0.85, 0.85, 0.85], alpha: 0.55, grow: 6, duration: 16 });
-      m.flame = fx.addEmitter({ kind: 'fire', getPos: (out) => { out.copy(m.p).addScaledVector(m.dir, -1.6); return m.alive && m.age < 3.2; }, rate: 50, intensity: 1, size: 0.35, duration: 4 });
+      m.flame = fx.addEmitter({ kind: 'fire', getPos: (out) => { out.copy(m.p).addScaledVector(m.dir, -1.6); return m.alive && m.age < m.burn; }, rate: 50, intensity: 1, size: 0.35, duration: 4 });
     }
     this.missiles.push(m);
     return m;
@@ -142,6 +145,7 @@ export class Combat {
 
   explode(p, radius, dmg, owner, ctx, size = 1) {
     ctx.fx.explosion(p, size, null);
+    if (ctx.world && ctx.world.alarm) ctx.world.alarm(p, 120 + radius * 4);
     ctx.audio && ctx.audio.gun('flak', ctx.listener ? ctx.listener.distanceTo(p) : 0);
     if (size > 0.6 && ctx.audio) ctx.audio.explosion(0.2 * size);
     for (const t of this.targets) {
@@ -227,7 +231,7 @@ export class Combat {
       m.age += dt;
       const sp = m.v.length();
       // boost, then coast
-      const thrust = m.age < 3.2 ? 260 : 0;
+      const thrust = m.age < m.burn ? m.thrust : 0;
       // proportional pursuit with lead
       if (m.target && m.target.alive && m.age > 0.25) {
         _b.copy(m.target.pos);
@@ -240,9 +244,9 @@ export class Combat {
           m.dir.applyAxisAngle(_c, Math.min(ang, maxTurn));
         }
       }
-      const newSp = Math.min(900, sp + thrust * dt) * (1 - 0.02 * dt);
+      const newSp = Math.min(m.maxSpeed, sp + thrust * dt) * (1 - 0.02 * dt);
       m.v.copy(m.dir).multiplyScalar(newSp);
-      if (!m.target || m.age > 3.2) m.v.y -= 9.81 * dt * 0.3;
+      if (!m.target || m.age > m.burn) m.v.y -= 9.81 * dt * 0.3;
       const A = m.p.clone();
       m.p.addScaledVector(m.v, dt);
       m.mesh.position.copy(m.p);
@@ -257,7 +261,7 @@ export class Combat {
       if (o && o.kind === 'building' && ctx.world) { ctx.world.destroyBuilding(o.ref, m.p.clone(), m.v.clone()); boom = true; }
       else if (o && o.kind !== 'tree') boom = true;
       if (boom) {
-        this.explode(m.p.clone(), 22, 140, m.owner, ctx, 1.1);
+        this.explode(m.p.clone(), m.radius, m.dmg, m.owner, ctx, m.size);
         m.alive = false;
         this.scene.remove(m.mesh);
         this.missiles.splice(i, 1);

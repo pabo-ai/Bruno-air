@@ -194,9 +194,9 @@ function paintWindscreen(def, g, gp, W, H, z0, z1) {
 }
 
 // ---------------------------------------------------------------- livery
-function makeLivery(def) {
+function makeLivery(def, lite) {
   const L = def.livery, F = def.model.fuselage;
-  const W = 2048, H = def.big ? 2048 : 1024; // finer along the length: crisp windows and stripes
+  const W = lite ? 1024 : 2048, H = lite ? 1024 : def.big ? 2048 : 1024; // finer along the length: crisp windows and stripes
   const [c, g] = textures.canvas(W, H);
   const [cp, gp] = textures.canvas(W / 4, H / 4); // roughness(G)/metalness(B)
   const st = F.stations;
@@ -819,10 +819,11 @@ function sampleProbes(geos, cell, max) {
 }
 
 // ---------------------------------------------------------------- main builder
-export function buildAircraftModel(def) {
+// opts.lite: parked scenery aircraft (smaller paint texture, no cabin seats)
+export function buildAircraftModel(def, opts = {}) {
   const M = def.model;
   const big = !!def.big, S = def.scale || 1;
-  const liv = makeLivery(def);
+  const liv = makeLivery(def, opts.lite);
   const mats = {
     paint: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: liv.map, roughnessMap: liv.pbr, metalnessMap: liv.pbr, roughness: 1, metalness: 1, clearcoat: 0.6, clearcoatRoughness: 0.18, vertexColors: true }),
     paintPlain: new THREE.MeshPhysicalMaterial({ color: def.livery.base, roughness: 0.32, metalness: 0.08, clearcoat: 0.5, clearcoatRoughness: 0.2, vertexColors: true }),
@@ -876,7 +877,7 @@ export function buildAircraftModel(def) {
     const ln = addMesh(s.part, liner, hasEye ? mats.cockpitLiner : mats.liner);
     ln.castShadow = false;
     ln.userData.noShatter = true;
-    if (big) { const seats = seatRows(F, s.z0, s.z1, mats.seat); if (seats) P(s.part).group.add(seats); }
+    if (big && !opts.lite) { const seats = seatRows(F, s.z0, s.z1, mats.seat); if (seats) P(s.part).group.add(seats); }
     for (const fg of floors) {
       const m = addMesh(s.part, fg, mats.floor, false);
       m.castShadow = false; m.userData.noShatter = true;

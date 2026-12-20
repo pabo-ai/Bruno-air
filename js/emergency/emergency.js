@@ -344,7 +344,9 @@ export class Emergency {
     // automatic responses
     if (ac) {
       const fm = ac.fm, t = fm.tel;
-      const anyFire = this.fx.emitters.some((e) => e.kind === 'fire');
+      // only fires at the aircraft itself count (not burning cars, parked jets or targets elsewhere)
+      const near = (ac.def.size || 20) * 1.2 + 40;
+      const anyFire = this.fx.emitters.some((e) => e.kind === 'fire' && e.lastPos && e.lastPos.distanceTo(fm.pos) < near);
       const lost = Object.values(fm.parts).some((p) => !p.attached);
       const inWater = fm.flood > 0.01;
       if (this.autoDispatch && !this.incident) {

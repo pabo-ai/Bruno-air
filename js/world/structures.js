@@ -277,6 +277,8 @@ export class City {
     const ca = Math.cos(ang), sa = Math.sin(ang);
     const block = 120, street = 22;
     const n = Math.ceil(c.r / block);
+    this.grid = { c, ang, ca, sa, block, street, n };
+    this.collapsing = [];
     const B = [];
     const af = T.airportFrame;
     for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
@@ -305,7 +307,8 @@ export class City {
       }
     }
     const maxB = { low: 700, medium: 1200, high: 2000, ultra: 3000 }[quality] || 1500;
-    if (B.length > maxB) B.length = maxB;
+    // keep the downtown when trimming to the quality budget
+    if (B.length > maxB) { B.sort((p, q) => Math.hypot(p.x - c.x, p.z - c.z) - Math.hypot(q.x - c.x, q.z - c.z)); B.length = maxB; }
     const mat = facadeMaterial('0.38, 0.38, 0.4');
     this.material = mat;
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), mat, B.length);
@@ -374,20 +377,63 @@ export class City {
     this.street.frustumCulled = false;
     scene.add(this.street);
   }
-  destroy(b) {
+  // a building gives way: instant=true squashes it straight to rubble (replays),
+  // otherwise it crumbles over a few seconds, shedding chunks and dust
+  destroy(b, instant) {
     if (!b.alive) return;
     b.alive = false;
-    // collapse: squash to rubble height
     const M = new THREE.Matrix4(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3();
     this.mesh.getMatrixAt(b.index, M);
     M.decompose(P, Q, S);
-    S.y = Math.min(S.y, 4 + Math.random() * 4);
-    S.x *= 1.15; S.z *= 1.15;
-    M.compose(P, Q, S);
-    this.mesh.setMatrixAt(b.index, M);
-    this.mesh.instanceMatrix.needsUpdate = true;
+    const rubble = Math.min(S.y, 3 + Math.random() * 3 + S.y * 0.04);
+    if (instant) {
+      S.y = rubble; S.x *= 1.15; S.z *= 1.15;
+      M.compose(P, Q, S);
+      this.mesh.setMatrixAt(b.index, M);
+      this.mesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
+    const tilt = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+    this.collapsing.push({ b, P: P.clone(), Q: Q.clone(), S: S.clone(), rubble, t: 0, dur: 2.2 + Math.min(5, S.y / 30), tilt, lean: (Math.random() * 0.12 + 0.04) * (S.y > 40 ? 1 : 0.5), emit: 0 });
+  }
+  // advance crumbling buildings (called every frame with the sim time step)
+  animate(dt, fx, fragments, time) {
+    if (!this.collapsing.length) return;
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3();
+    for (let i = this.collapsing.length - 1; i >= 0; i--) {
+      const c = this.collapsing[i];
+      c.t += dt;
+      const k = Math.min(1, c.t / c.dur);
+      const e = k * k * (3 - 2 * k);
+      const h = c.S.y + (c.rubble - c.S.y) * e;
+      const w = 1 + 0.18 * e;
+      // lean over as it goes, with a little shake
+      Q.copy(c.Q).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(c.tilt.z, 0, -c.tilt.x), c.lean * Math.sin(Math.PI * k)));
+      P.copy(c.P).add(new THREE.Vector3((Math.random() - 0.5) * 0.4 * (1 - k), 0, (Math.random() - 0.5) * 0.4 * (1 - k)));
+      M.compose(P, Q, S.set(c.S.x * w, h, c.S.z * w));
+      this.mesh.setMatrixAt(c.b.index, M);
+      this.mesh.instanceMatrix.needsUpdate = true;
+      if (fx) {
+        c.emit += dt;
+        const top = c.P.y + h;
+        while (c.emit > 0.06) {
+          c.emit -= 0.06;
+          const rx = (Math.random() - 0.5) * c.S.x, rz = (Math.random() - 0.5) * c.S.z;
+          // chunks falling off the crumbling top, dust boiling out at street level
+          fx.chunks.add(c.P.x + rx, top - Math.random() * 3, c.P.z + rz, rx * 0.6 + (Math.random() - 0.5) * 6, Math.random() * 4, rz * 0.6 + (Math.random() - 0.5) * 6, 0.5 + Math.random() * 1.6, 0x8a8780, 25);
+          const a = Math.random() * Math.PI * 2, rr = Math.max(c.S.x, c.S.z) * (0.5 + Math.random() * 0.4);
+          fx.smokePuff(c.P.x + Math.cos(a) * rr, c.P.y + 2 + Math.random() * 6, c.P.z + Math.sin(a) * rr, Math.cos(a) * 6, 1 + Math.random() * 2, Math.sin(a) * 6, 6 + Math.random() * 6, 3, 8 + Math.random() * 8, [0.62, 0.6, 0.56], 0.75);
+        }
+      }
+      if (fragments && c.t < dt * 1.5) {
+        // big slabs that tumble away
+        fragments.rubble(new THREE.Vector3(c.P.x, c.P.y + c.S.y * 0.6, c.P.z), c.S.x, c.S.y, c.S.z, Math.min(22, 6 + Math.round(c.S.y / 8)), time);
+      }
+      if (k >= 1) this.collapsing.splice(i, 1);
+    }
   }
   restore() {
+    this.collapsing.length = 0;
     this.mesh.instanceMatrix.array.set(this.savedMatrices);
     this.mesh.instanceMatrix.needsUpdate = true;
     for (const b of this.buildings) b.alive = true;

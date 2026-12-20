@@ -135,6 +135,7 @@ class Game {
     this.world.fx = this.fx;
     this.debris = new DebrisManager(this.scene);
     this.fragments = new Fragments(this.scene, S.quality);
+    this.world.fragments = this.fragments;
     this.scars = new Scars(this.scene, S.quality);
     this.emergency = new Emergency(this.scene, this.world, this.fx, this.audio, S.quality);
     this.emergency.autoDispatch = S.autoDispatch;
@@ -159,6 +160,7 @@ class Game {
     if (!opts.keepWorld) {
       this.world.combat.clear();
       this.world.base.reset();
+      this.world.resetLife();
       this.world.base.airDefence = S.airDefence;
     }
     this.gunAcc = 0; this.lockTarget = null;
@@ -200,7 +202,7 @@ class Game {
       hdg = at.hdg; speed = 0; onGround = true;
       fm.ctl.flapIndex = SP.toFlaps;
       fm.ctl.throttle = 0;
-    } else if (spawnKey === 'runway') {
+    } else if (spawnKey === 'runway' || spawnKey === 'terminal') {
       const th = ap.threshold(0);
       pos = new THREE.Vector3(th.x, this.map.airport.elev + gearH, th.z);
       hdg = th.heading; speed = 0; onGround = true;
@@ -268,6 +270,7 @@ class Game {
     if (scen.id !== 'free') this.ui.toast(scen.label + ': ' + scen.desc, 'info', 5000);
     document.body.classList.toggle('armed', !!def.armament);
     if (!opts.at && spawnKey === 'base') { fm.ctl.parkBrake = true; const f = B.spawnFoot(); this._makeFoot(f.pos, f.yaw); }
+    if (!opts.at && spawnKey === 'terminal') { fm.ctl.parkBrake = true; const f = this.world.parked.spawnFoot(); f.pos.y = this.env.groundHeight(f.pos.x, f.pos.z); this._makeFoot(f.pos, f.yaw); this.ui.toast(isTouch ? 'Airliners at the gates: shoot them, swap to the rocket launcher, or walk up and press ENTER to fly one' : 'Airliners at the gates: shoot them, 3 = rocket launcher, or walk up and press F to fly one', 'info', 5000); }
     this._footUI();
   }
 
@@ -305,7 +308,7 @@ class Game {
     p.y = this.env.groundHeight(p.x, p.z);
     this._makeFoot(p, Math.atan2(-fwd.x, -fwd.z));
     if (this.rig.mode === 'cockpit') this.rig.setMode('chase');
-    this.ui.toast(isTouch ? 'On foot: left stick to walk, drag to look, FIRE to shoot' : 'On foot: WASD walk, mouse look (click to lock), click fire, R reload, Q swap, F get in', 'info', 4200);
+    this.ui.toast(isTouch ? 'On foot: left stick to walk, drag to look, FIRE to shoot' : 'On foot: WASD walk, mouse look (click to lock), click fire, R reload, Q swap, 1-3 weapons, F get in', 'info', 4200);
   }
   enterNearest() {
     const s = this.foot;
@@ -317,6 +320,14 @@ class Game {
       const at = { pos: j.world.clone(), hdg: this.world.base.hdgOut };
       this.spawn({ keepWorld: true, at, defId: 'af9' });
       this.ui.toast('You climbed into an AF-9 Stinger. Space: gun, Enter: missile', 'info', 3500);
+      return;
+    }
+    // airliners parked at the gates: pushed back and ready to taxi
+    const P = this.world.parked, pl = P.nearest(s.pos);
+    if (pl) {
+      P.take(pl);
+      this.spawn({ keepWorld: true, at: { pos: pl.out.clone(), hdg: (P.hdg + 180) % 360 }, defId: pl.id });
+      this.ui.toast('You took the parked ' + pl.def.name, 'info', 3000);
       return;
     }
     const ac = this.ac, fm = ac.fm;
@@ -560,6 +571,7 @@ class Game {
           case 'r': s.reload(this.audio); return;
           case '1': s.select('rifle', this.audio); return;
           case '2': s.select('pistol', this.audio); return;
+          case '3': s.select('rocket', this.audio); return;
           case 'q': s.swap(this.audio); return;
           case 'f': case 'i': case 'e': this.toggleFoot(); return;
           case 'p': case 'Escape': case 'u': case 'k': case 'j': case 'Backspace': case 'h': break;
@@ -667,6 +679,9 @@ class Game {
       this.foot.update(dt, ctl, { env: this.env, combat: C, audio: this.audio, camera: this.camera, fx: this.fx });
     }
     this.world.base.update(dt, cctx);
+    cctx.combat = C;
+    this.world.parked.update(dt, cctx);
+    this.world.updateLife(dt, cctx);
     C.step(dt, cctx);
   }
   simSpeedFactor() { return this.paused ? 0 : (this.simSpeed || 1); }
@@ -896,8 +911,9 @@ class Game {
     if (this.foot && !this.replayMode) {
       const s = this.foot, a = s.ammo[s.weapon];
       const near = this.world.base.nearestJet(s.pos, 10);
+      const pl = !near && this.world.parked.nearest(s.pos);
       const ownD = Math.hypot(fm.pos.x - s.pos.x, fm.pos.z - s.pos.z);
-      const hint = near ? (isTouch ? 'ENTER: climb into the fighter' : 'F: climb into the fighter') : ownD < (ac.def.size || 20) * 0.55 + 4 ? (isTouch ? 'ENTER: get back in' : 'F: get back in') : '';
+      const hint = near ? (isTouch ? 'ENTER: climb into the fighter' : 'F: climb into the fighter') : pl ? (isTouch ? 'ENTER: board the ' : 'F: board the ') + pl.def.name : ownD < (ac.def.size || 20) * 0.55 + 4 ? (isTouch ? 'ENTER: get back in' : 'F: get back in') : '';
       this.hud.drawFoot(dtReal, { weapon: s.W.name, mag: a.mag, res: a.res, reloading: s.reloadT > 0, hint, touch: this.touchShown, score: this.world.base.score, warnings: [] });
       if (this.loadingWorld) return;
       if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);

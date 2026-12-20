@@ -212,6 +212,31 @@ export class Fragments {
     }
   }
 
+  // concrete slabs and blocks from a collapsing building
+  rubble(center, w, h, d, count, t) {
+    if (!this._concrete) this._concrete = [0x8f8c85, 0x7d7a73, 0xa39f96, 0x6e6b65].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }));
+    const n = Math.min(count, Math.max(0, this.max - this.list.length + 10));
+    this._budget(n);
+    for (let i = 0; i < n; i++) {
+      const sx = 1 + Math.random() * Math.min(5, w * 0.25), sy = 0.4 + Math.random() * 1.2, sz = 1 + Math.random() * Math.min(5, d * 0.25);
+      const geo = new THREE.BoxGeometry(sx, sy, sz);
+      geo.computeBoundingBox();
+      const mesh = new THREE.Mesh(geo, this._concrete[i % 4]);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      const f = new Fragment(mesh, sx * sy * sz * 1800, geo.boundingBox, t);
+      f.pos.set(center.x + (Math.random() - 0.5) * w, center.y + (Math.random() - 0.3) * h * 0.4, center.z + (Math.random() - 0.5) * d);
+      const out = _v.set(f.pos.x - center.x, 0, f.pos.z - center.z);
+      const l = out.length() || 1;
+      f.vel.set((out.x / l) * (3 + Math.random() * 6), Math.random() * 3, (out.z / l) * (3 + Math.random() * 6));
+      f.w.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+      f.q.setFromEuler(new THREE.Euler(Math.random(), Math.random() * 6, Math.random()));
+      mesh.position.copy(f.pos); mesh.quaternion.copy(f.q);
+      this.group.add(mesh);
+      this.list.push(f);
+      f.track.push(t, f.pos.x, f.pos.y, f.pos.z, f.q.x, f.q.y, f.q.z, f.q.w);
+    }
+  }
+
   // a detached wheel: sphere collider so it rolls, bounces and wobbles away
   wheel(obj, radius, pos, q, vel, axisW, t) {
     this._budget(1);
