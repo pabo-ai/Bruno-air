@@ -252,13 +252,21 @@ export class Emergency {
     const M = ac.model.root.matrixWorld;
     if (big) {
       const parts = fm.parts;
-      for (const z of F.doors) {
-        const pid = z < -13 ? 'nose' : z < -2 ? 'cabinF' : z < 6.5 ? 'center' : 'cabinA';
+      const st = F.stations;
+      const decks = F.windows ? (F.windows.rows || [F.windows.y]) : [0.4];
+      for (const z of F.doors) for (const wy of decks) {
+        const sec = F.sections.find((x) => z >= x.z0 && z < x.z1);
+        const pid = sec ? sec.part : 'center';
         if (!parts[pid] || !parts[pid].attached) continue;
+        // half-width of the fuselage at the door sill
+        let hb = 2, hy = 0;
+        for (let i = 1; i < st.length; i++) if (z <= st[i][0]) { const k = (z - st[i - 1][0]) / (st[i][0] - st[i - 1][0]); hb = st[i - 1][2] + (st[i][2] - st[i - 1][2]) * k; hy = st[i - 1][3] + (st[i][3] - st[i - 1][3]) * k; break; }
+        const sillY = wy - 1.27;
+        const ha = Math.max(0.5, Math.sqrt(Math.max(0, 1 - Math.pow((sillY - hy) / (hb * 1.05), 2))));
         for (const sx of [-1, 1]) {
-          const a = new THREE.Vector3(sx * 1.95, -0.85, z).applyMatrix4(M);
+          const a = new THREE.Vector3(sx * hb * ha * 0.98, sillY, z).applyMatrix4(M);
           const side = new THREE.Vector3(sx, 0, 0).transformDirection(M); side.y = 0; side.normalize();
-          const b = a.clone().addScaledVector(side, 6.5);
+          const b = a.clone().addScaledVector(side, Math.max(6.5, (a.y - this._ground(a.x, a.z)) * 1.6));
           b.y = this._ground(b.x, b.z) + 0.2;
           if (a.y - b.y < 0.5) b.y = a.y - 0.5;
           exits.push({ a, b });
@@ -270,7 +278,7 @@ export class Emergency {
     }
     if (!exits.length) return false;
     for (const e of exits) if (!e.noSlide) this._slide(e);
-    const n = big ? Math.min(90, this.crowd.max - this.crowd.list.length - 30) : 2;
+    const n = big ? Math.min(Math.round(90 * Math.min(1.6, ac.S || 1)), this.crowd.max - this.crowd.list.length - 30) : 2;
     for (let i = 0; i < n; i++) {
       const e = exits[i % exits.length];
       const delay = 2.6 + Math.floor(i / exits.length) * (big ? 1.1 : 1.5) + Math.random() * 0.3;

@@ -13,6 +13,7 @@ import { WEATHER } from './world/weather.js';
 import { Effects } from './fx/particles.js';
 import { DebrisManager } from './fx/debris.js';
 import { Fragments } from './fx/fragments.js';
+import { Scars } from './fx/scars.js';
 import { Emergency } from './emergency/emergency.js';
 import { Audio } from './fx/audio.js';
 import { CameraRig, CAMERA_LABELS } from './camera/cameras.js';
@@ -131,6 +132,7 @@ class Game {
     this.world.fx = this.fx;
     this.debris = new DebrisManager(this.scene);
     this.fragments = new Fragments(this.scene, S.quality);
+    this.scars = new Scars(this.scene, S.quality);
     this.emergency = new Emergency(this.scene, this.world, this.fx, this.audio, S.quality);
     this.emergency.autoDispatch = S.autoDispatch;
     this.emergency.autoEvacuate = S.autoEvacuate;
@@ -151,6 +153,7 @@ class Game {
     this.debris.clear();
     this.fx.clear();
     this.fragments.clear();
+    this.scars.clear();
     this.emergency.reset();
     this.world.restoreDestruction();
     this.replay.reset();
@@ -171,7 +174,7 @@ class Game {
     const sp = this.map.spawns[spawnKey] || this.map.spawns.runway;
     const ap = this.world.airport;
     const gearH = -(def.gears[1].attach[1] - def.gears[1].ext - def.gears[1].r) - 0.12;
-    const big = def.id === 'mj200';
+    const big = !!def.big, SP = def.spawn;
     const vref = def.vspeeds.vref / KT;
     let pos, hdg, speed, onGround = false;
     fm.ctl.flapIndex = 0; fm.ctl.gearDown = true;
@@ -179,7 +182,7 @@ class Game {
       const th = ap.threshold(0);
       pos = new THREE.Vector3(th.x, this.map.airport.elev + gearH, th.z);
       hdg = th.heading; speed = 0; onGround = true;
-      fm.ctl.flapIndex = big ? 1 : 0;
+      fm.ctl.flapIndex = SP.toFlaps;
       fm.ctl.throttle = 0;
     } else if (spawnKey === 'final' || spawnKey === 'pattern') {
       const th = ap.threshold(0);
@@ -189,20 +192,20 @@ class Game {
         pos = new THREE.Vector3(th.x - af.dx * d, this.map.airport.elev + gearH + 15 + d * Math.tan(3 * DEG), th.z - af.dz * d);
         hdg = th.heading; speed = vref * 1.04;
         fm.ctl.flapIndex = def.flaps.detents.length - 1;
-        fm.ctl.throttle = big ? 0.5 : 0.42;
+        fm.ctl.throttle = SP.finalThrottle;
         fm.fbw.gammaHold = -3 * DEG;
       } else {
         pos = new THREE.Vector3(th.x + af.px * 3200 + af.dx * 2500, sp.alt, th.z + af.pz * 3200 + af.dz * 2500);
-        hdg = (th.heading + 180) % 360; speed = big ? 95 : 48;
+        hdg = (th.heading + 180) % 360; speed = SP.patternSpeed;
         fm.ctl.flapIndex = 1;
         fm.ctl.gearDown = !!def.fixedGear;
-        fm.ctl.throttle = big ? 0.55 : 0.6;
+        fm.ctl.throttle = SP.patternThrottle;
       }
     } else {
       pos = new THREE.Vector3(...sp.pos);
-      hdg = sp.hdg; speed = big ? 125 : 52;
+      hdg = sp.hdg; speed = SP.cruiseSpeed;
       fm.ctl.gearDown = !!def.fixedGear;
-      fm.ctl.throttle = big ? 0.58 : 0.65;
+      fm.ctl.throttle = SP.cruiseThrottle;
     }
     if (scen.gearUp) fm.ctl.gearDown = false;
     // keep airborne spawns clear of terrain along the first few km of the flight path
@@ -312,7 +315,7 @@ class Game {
   }
   randomFailure() {
     const twin = this.ac.fm.engines.length > 1;
-    const opts = MALFUNCTIONS.filter((m) => (!m.twin || twin) && m.key !== 'electrical');
+    const opts = MALFUNCTIONS.filter((m) => (!m.twin || twin) && (!m.quad || this.ac.fm.engines.length > 2) && m.key !== 'electrical');
     const m = opts[Math.floor(Math.random() * opts.length)];
     this.triggers.push({ at: this.simTime + 10 + Math.random() * 110, set: [m.key], done: false, announce: true });
   }
@@ -378,6 +381,8 @@ class Game {
       this.ac.sync();
       for (const d of this.debris.list) { d.sync(); d.group.visible = !d.shattered; }
       this.fragments.syncLive();
+      this.scars.syncLive();
+      this.replay.restoreHidden();
       this.emergency.restoreLive();
       this.setCamera(this._preReplayCam && this._preReplayCam !== 'cinematic' ? this._preReplayCam : 'chase');
       this.ui.showReplay(false);
@@ -452,7 +457,7 @@ class Game {
     return {
       pos: ac.group.position, q: ac.group.quaternion,
       vel: this.replayMode ? (this._replayVel || new THREE.Vector3()) : fm.vel,
-      size: big ? 40 : 11,
+      size: ac.def.size || (big ? 40 : 11),
       chase: ac.def.chase,
       nz: fm.tel.nz,
       eyeWorld(out) { ac.model.root.updateWorldMatrix(true, false); return out.copy(ac.model.eye).applyMatrix4(ac.model.root.matrixWorld); },
@@ -550,7 +555,7 @@ class Game {
 
   // testing / automation helper: advance the simulation without rendering
   advance(seconds, controls = {}) {
-    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
+    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, scars: this.scars, env: this.env, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
     const fm = this.ac.fm;
     const dt = 1 / 30;
     for (let t = 0; t < seconds; t += dt) {
@@ -587,7 +592,7 @@ class Game {
       const near = this.world.terrain.tileAt(fm.pos.x, fm.pos.z);
       if (p > 0.97 && near && near.col) { this.loadingWorld = false; this.ui.loading(1); }
     }
-    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
+    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, scars: this.scars, env: this.env, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
     let simDt = 0;
     const running = !this.paused && !this.replayMode && !this.menuOpen && !this.loadingWorld;
     if (running) {
@@ -610,6 +615,7 @@ class Game {
       const prev = ac.group.position.clone();
       const res = R.apply(R.time, ac, this.world, this.fx);
       this.fragments.applyReplay(R.time);
+      this.scars.applyReplay(R.time);
       this.emergency.applyReplay(R.time, !R.paused, dtReal * this.replaySpeed);
       this._replayVel = ac.group.position.clone().sub(prev).divideScalar(Math.max(1e-4, dtReal * this.replaySpeed));
       simDt = R.paused ? 0 : dtReal * this.replaySpeed;
@@ -626,7 +632,8 @@ class Game {
     if (this.rig.mode === 'free' && running === false && !this.replayMode) { /* free camera keeps working while paused */ }
     // world
     const big = ac.big;
-    const shadowSize = this.rig.mode === 'cockpit' ? (big ? 40 : 14) : this.rig.mode === 'chase' || this.rig.mode === 'orbit' ? (big ? 75 : 28) : (big ? 120 : 60);
+    const SZ = ac.def.size || 40;
+    const shadowSize = this.rig.mode === 'cockpit' ? SZ : this.rig.mode === 'chase' || this.rig.mode === 'orbit' ? SZ * 1.9 : SZ * 3;
     const focus = this.rig.mode === 'free' || this.rig.mode === 'tower' || this.rig.mode === 'cinematic' ? ac.group.position.clone().lerp(this.camera.position, 0.3) : ac.group.position;
     if (!running && !this.replayMode) this.emergency.crowd.draw();
     const { night } = this.world.update(dtReal, simDt, this.camera, this.rig.vel, focus, shadowSize, !running && !this.replayMode);

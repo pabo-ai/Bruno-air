@@ -8,6 +8,8 @@ const D = Math.PI / 180;
 // ---------------------------------------------------------------- MJ-200
 const MJ200 = {
   id: 'mj200',
+  big: true, scale: 1, size: 40,
+  spawn: { toFlaps: 1, finalThrottle: 0.5, patternSpeed: 95, patternThrottle: 0.55, cruiseSpeed: 125, cruiseThrottle: 0.58 },
   name: 'Meridian MJ-200',
   role: 'Twin-jet narrowbody airliner',
   blurb: '64 t, two high-bypass turbofans, fly-by-wire. Heavy, stable, slow to respond.',
@@ -46,6 +48,7 @@ const MJ200 = {
         { part: 'tail', z0: 12.5, z1: 20.9 },
       ],
       windows: { z0: -12.4, z1: 15.2, pitch: 0.53, y: 0.42, h: 0.36, w: 0.24 },
+      windscreen: { z: [-18.05, -16.2], y: [0.45, 1.15] },
       doors: [-14.6, 10.8],
     },
     wings: [
@@ -63,8 +66,8 @@ const MJ200 = {
     hstab: { y0: 0.95, dihedral: 6 * D, stations: [[0.3, 15.0, 3.7], [6.3, 18.0, 1.45]], elevFrac: 0.68, thick: 0.1 },
     vfin: { stations: [[1.45, 13.4, 5.6], [8.2, 18.95, 2.0]], rudFrac: 0.66, thick: 0.1 },
     engines: [
-      { part: 'engL', kind: 'turbofan', pos: [-5.9, -2.05, -3.75], r: 1.07, len: 4.3, pylon: true },
-      { part: 'engR', kind: 'turbofan', pos: [5.9, -2.05, -3.75], r: 1.07, len: 4.3, pylon: true },
+      { part: 'engL', kind: 'turbofan', pos: [-5.9, -2.05, -3.75], r: 1.07, len: 4.3, pylon: true, pylonH: 1.3 },
+      { part: 'engR', kind: 'turbofan', pos: [5.9, -2.05, -3.75], r: 1.07, len: 4.3, pylon: true, pylonH: 1.3 },
     ],
   },
   parts: [
@@ -118,6 +121,8 @@ const MJ200 = {
 // ---------------------------------------------------------------- K-1
 const K1 = {
   id: 'k1',
+  big: false, scale: 0.28, size: 11,
+  spawn: { toFlaps: 0, finalThrottle: 0.42, patternSpeed: 48, patternThrottle: 0.6, cruiseSpeed: 52, cruiseThrottle: 0.65 },
   name: 'Kestrel K-1',
   role: 'Single-engine light trainer',
   blurb: '1.05 t, 160 hp piston, fixed gear. Light, agile, easy to stall and spin.',
@@ -210,5 +215,302 @@ const K1 = {
   ],
 };
 
-export const AIRCRAFT = { mj200: MJ200, k1: K1 };
-export const AIRCRAFT_LIST = [MJ200, K1];
+// ---------------------------------------------------------------- shared helpers
+// Fuselage stations from a normalised airliner profile: [z, half-height, half-width, centre y]
+function tube(z0, z1, a, b, noseLen, tailLen, tailRise, noseDrop = 0.21) {
+  const nose = [[0, 0], [0.027, 0.17], [0.071, 0.34], [0.143, 0.51], [0.25, 0.68], [0.393, 0.82], [0.571, 0.92], [0.768, 0.975], [1, 1]];
+  const tail = [[0, 1, 0], [0.139, 0.99, 0.025], [0.278, 0.94, 0.12], [0.417, 0.84, 0.27], [0.556, 0.71, 0.44], [0.694, 0.56, 0.62], [0.833, 0.39, 0.8], [0.93, 0.24, 0.93], [0.979, 0.12, 0.98], [1, 0, 1]];
+  const st = [];
+  for (const [t, r] of nose) st.push([z0 + t * noseLen, a * r, b * r, -a * noseDrop * (1 - t) * (1 - t)]);
+  const zs = z0 + noseLen, ze = z1 - tailLen;
+  for (let z = zs + 3; z < ze - 1; z += 3) st.push([z, a, b, 0]);
+  for (const [t, r, y] of tail) st.push([ze + t * tailLen, a * r, b * r * (t > 0.5 ? 0.95 : 1), y * tailRise]);
+  return st;
+}
+const D2 = Math.PI / 180;
+const span = (dh, side) => [Math.cos(dh * D2), side * Math.sin(dh * D2), 0];
+// four wing surfaces (inner/outer, left/right) with flaps, slats, spoilers and ailerons
+function wingSurf(o) {
+  const out = [];
+  for (const [side, S] of [[-1, 'L'], [1, 'R']]) {
+    out.push({ id: 'w' + S + 'I', part: 'wing' + S + 'I', pos: [side * o.ix, o.iy, o.iz], span: span(o.dh, side > 0 ? 1 : -1), area: o.ia, cla: o.cla || 5.0, cl0: o.cl0 ?? 0.28, stall: (o.stall || 15) * D2, cd0: 0.0068, k: o.k || 0.044, cm0: -0.05, chord: o.ic, ge: true, wing: true,
+      ctl: [{ ch: 'flaps', g: o.fg ?? 0.24, st: o.fst ?? 0.26, cd: 0.07, cm: -0.09 }, { ch: 'spoiler', cl: 0.55, cd: 0.08 }, { ch: 'aileron', g: -side * 0.025 }] });
+    out.push({ id: 'w' + S + 'O', part: 'wing' + S + 'O', pos: [side * o.ox, o.oy, o.oz], span: span(o.dh, side > 0 ? 1 : -1), area: o.oa, cla: (o.cla || 5.0) - 0.4, cl0: (o.cl0 ?? 0.28) - 0.1, stall: ((o.stall || 15) + 1) * D2, cd0: 0.0072, k: (o.k || 0.044) + 0.002, cm0: -0.04, chord: o.oc, ge: true, wing: true,
+      ctl: [{ ch: 'flaps', g: o.ofg ?? 0.12, st: o.ofst ?? 0.2, cd: 0.04, cm: -0.05 }, { ch: 'spoiler', cl: 0.4, cd: 0.05 }, { ch: 'aileron', g: -side * (o.ag || 0.13), cd: 0.01 }] });
+  }
+  return out;
+}
+function tailSurf(o) {
+  return [
+    { id: 'hL', part: 'hstabL', pos: [-o.hx, o.hy, o.hz], span: [1, 0, 0], area: o.ha, cla: 3.6, cl0: o.hcl0 ?? -0.05, stall: 17 * D2, cd0: 0.008, k: 0.07, chord: o.hc, tail: true, ctl: [{ ch: 'elevator', g: o.eg ?? -0.24, cd: 0.01 }] },
+    { id: 'hR', part: 'hstabR', pos: [o.hx, o.hy, o.hz], span: [1, 0, 0], area: o.ha, cla: 3.6, cl0: o.hcl0 ?? -0.05, stall: 17 * D2, cd0: 0.008, k: 0.07, chord: o.hc, tail: true, ctl: [{ ch: 'elevator', g: o.eg ?? -0.24, cd: 0.01 }] },
+    { id: 'v', part: 'vfin', pos: [0, o.vy, o.vz], span: [0, 1, 0], area: o.va, cla: 3.0, cl0: 0, stall: 18 * D2, cd0: 0.008, k: 0.08, chord: o.vc, ctl: [{ ch: 'rudder', g: o.rg ?? 0.3, cd: 0.01 }] },
+  ];
+}
+
+// ---------------------------------------------------------------- MJ-900 Atlas
+// Fictional double-deck, four-engine very large airliner (superjumbo class).
+const MJ900 = {
+  id: 'mj900',
+  big: true, scale: 1.9, size: 75,
+  spawn: { toFlaps: 1, finalThrottle: 0.5, patternSpeed: 100, patternThrottle: 0.55, cruiseSpeed: 135, cruiseThrottle: 0.55 },
+  name: 'Meridian MJ-900 Atlas',
+  role: 'Double-deck four-engine superjumbo',
+  blurb: '420 t, four turbofans, two full passenger decks, 80 m span. Enormous inertia; plan everything early.',
+  livery: { base: '#f4f5f7', stripe: '#0f4c81', accent: '#e0a526', tail: '#0f4c81', name: 'AEROVALE', reg: 'MV-9001' },
+  fuel: 100000, maxFuel: 250000,
+  inertia: [4.8e7, 8.8e7, 4.3e7],
+  vspeeds: { vs0: 118, vr: 150, vref: 140, vmo: 340, vfe: [340, 263, 222, 196, 182] },
+  maxBank: 67,
+  limits: { pos: 3.75, neg: -1.5 },
+  fbw: { maxP: 0.17, maxQ: 0.08, qRef: 3000, alphaProt: 13 * D2, kp: 3.2, ki: 2.2, rollKp: 2.6 },
+  flaps: { detents: [0, 0.25, 0.5, 0.75, 1], labels: ['UP', '1', '2', '3', 'FULL'], rate: 0.07 },
+  gearTime: 10,
+  chase: { dist: 100, height: 20 },
+  cockpitEye: [-0.6, 0.85, -32.7],
+  sound: { type: 'jet' },
+  model: {
+    fuselage: {
+      segments: 44,
+      stations: tube(-36.4, 36.8, 4.2, 3.57, 9.5, 25, 2.6, 0.18),
+      sections: [
+        { part: 'nose', z0: -36.4, z1: -27 }, { part: 'cabinF', z0: -27, z1: -10 }, { part: 'center', z0: -10, z1: 8 },
+        { part: 'cabinA', z0: 8, z1: 22 }, { part: 'tail', z0: 22, z1: 36.8 },
+      ],
+      windows: { z0: -26, z1: 24, pitch: 0.55, y: -1.0, rows: [-1.0, 2.15], h: 0.4, w: 0.26 },
+      windscreen: { z: [-34.6, -32.2], y: [0.1, 1.15] },
+      doors: [-26.2, -14, 1.5, 16],
+      doorDecks: [-2.3, 0.95],
+    },
+    wings: [{
+      side: 1, y0: -2.6, dihedral: 5.6 * D2, thick: [0.14, 0.105, 0.085],
+      stations: [[3.0, -10.8, 17.7], [15.0, -3.0, 10.5], [39.9, 13.7, 4.0]],
+      split: 15.0,
+      winglet: { h: 3.2, sweep: 2.2, chordTop: 1.0 },
+      flaps: [[4.0, 14.5, 0.75], [15.5, 30, 0.76]],
+      ailerons: [[31, 38, 0.74]],
+      spoilers: [[5.0, 14.0], [16.0, 29.0]],
+    }],
+    hstab: { y0: 2.6, dihedral: 7 * D2, stations: [[0.5, 24.5, 10.5], [15.2, 31.5, 3.2]], elevFrac: 0.7, thick: 0.1 },
+    vfin: { stations: [[4.0, 21.0, 13.0], [18.2, 31.0, 4.5]], rudFrac: 0.68, thick: 0.1 },
+    engines: [
+      { part: 'engL2', kind: 'turbofan', pos: [-25.7, -2.6, 0.5], r: 1.55, len: 6.6, pylonH: 1.2 },
+      { part: 'engL1', kind: 'turbofan', pos: [-15.0, -3.8, -7.0], r: 1.55, len: 6.6, pylonH: 1.6 },
+      { part: 'engR1', kind: 'turbofan', pos: [15.0, -3.8, -7.0], r: 1.55, len: 6.6, pylonH: 1.6 },
+      { part: 'engR2', kind: 'turbofan', pos: [25.7, -2.6, 0.5], r: 1.55, len: 6.6, pylonH: 1.2 },
+    ],
+  },
+  parts: [
+    { id: 'center', parent: null, mass: 100000, c: [0, -0.5, 0], health: 700, crush: 3.5, fragility: 0.9 },
+    { id: 'cabinF', parent: 'center', mass: 28000, c: [0, 0, -18], health: 380, crush: 3.0, fragility: 1.0 },
+    { id: 'nose', parent: 'cabinF', mass: 9000, c: [0, -0.2, -32], health: 200, crush: 2.5, fragility: 1.2 },
+    { id: 'cabinA', parent: 'center', mass: 24000, c: [0, 0.2, 15], health: 330, crush: 3.0, fragility: 1.0 },
+    { id: 'tail', parent: 'cabinA', mass: 10000, c: [0, 1.4, 29], health: 220, crush: 3.0, fragility: 1.0 },
+    { id: 'vfin', parent: 'tail', mass: 5000, c: [0, 11, 28], health: 150, crush: 2, fragility: 1.4 },
+    { id: 'hstabL', parent: 'tail', mass: 4000, c: [-7.5, 3.2, 29.5], health: 120, crush: 2, fragility: 1.5 },
+    { id: 'hstabR', parent: 'tail', mass: 4000, c: [7.5, 3.2, 29.5], health: 120, crush: 2, fragility: 1.5 },
+    { id: 'wingLI', parent: 'center', mass: 30000, c: [-9, -1.9, -3.4], health: 320, crush: 3, fragility: 1.0, fuel: 0.6 },
+    { id: 'wingRI', parent: 'center', mass: 30000, c: [9, -1.9, -3.4], health: 320, crush: 3, fragility: 1.0, fuel: 0.6 },
+    { id: 'wingLO', parent: 'wingLI', mass: 14000, c: [-27, -0.1, 6.9], health: 190, crush: 2.2, fragility: 1.3, fuel: 0.4 },
+    { id: 'wingRO', parent: 'wingRI', mass: 14000, c: [27, -0.1, 6.9], health: 190, crush: 2.2, fragility: 1.3, fuel: 0.4 },
+    { id: 'engL1', parent: 'wingLI', mass: 6500, c: [-15, -3.8, -7], health: 130, crush: 2.5, fragility: 1.3 },
+    { id: 'engR1', parent: 'wingRI', mass: 6500, c: [15, -3.8, -7], health: 130, crush: 2.5, fragility: 1.3 },
+    { id: 'engL2', parent: 'wingLO', mass: 6500, c: [-25.7, -2.6, 0.5], health: 130, crush: 2.5, fragility: 1.3 },
+    { id: 'engR2', parent: 'wingRO', mass: 6500, c: [25.7, -2.6, 0.5], health: 130, crush: 2.5, fragility: 1.3 },
+    { id: 'gearN', parent: 'cabinF', mass: 2000, c: [0, -5, -29], health: 80, crush: 7, fragility: 0.8, gear: true },
+    { id: 'gearWL', parent: 'wingLI', mass: 4000, c: [-6, -5, 2], health: 110, crush: 7, fragility: 0.8, gear: true },
+    { id: 'gearWR', parent: 'wingRI', mass: 4000, c: [6, -5, 2], health: 110, crush: 7, fragility: 0.8, gear: true },
+    { id: 'gearBL', parent: 'center', mass: 5000, c: [-2.1, -5, 5.5], health: 120, crush: 7, fragility: 0.8, gear: true },
+    { id: 'gearBR', parent: 'center', mass: 5000, c: [2.1, -5, 5.5], health: 120, crush: 7, fragility: 0.8, gear: true },
+  ],
+  surfaces: [
+    ...wingSurf({ ix: 9, iy: -2.0, iz: -3.4, ia: 230, ic: 14.1, ox: 27, oy: -0.1, oz: 6.86, oa: 192, oc: 7.3, dh: 5.6 }),
+    ...tailSurf({ hx: 7.8, hy: 3.5, hz: 29.7, ha: 102, hc: 6.9, vy: 11.1, vz: 28.2, va: 123, vc: 8.75 }),
+  ],
+  bodyDrag: { fwd: 4.0, side: 230, vert: 300, part: 'center' },
+  engines: [
+    { id: 'L1', part: 'engL2', pos: [-25.7, -2.6, 0.5], type: 'jet', maxThrust: 310000, idle: 0.22, spool: 0.26, fuelFlow: 3.0 },
+    { id: 'L2', part: 'engL1', pos: [-15.0, -3.8, -7.0], type: 'jet', maxThrust: 310000, idle: 0.22, spool: 0.26, fuelFlow: 3.0 },
+    { id: 'R1', part: 'engR1', pos: [15.0, -3.8, -7.0], type: 'jet', maxThrust: 310000, idle: 0.22, spool: 0.26, fuelFlow: 3.0 },
+    { id: 'R2', part: 'engR2', pos: [25.7, -2.6, 0.5], type: 'jet', maxThrust: 310000, idle: 0.22, spool: 0.26, fuelFlow: 3.0 },
+  ],
+  gears: [
+    { id: 'N', part: 'gearN', attach: [0, -3.4, -29], ext: 2.55, travel: 0.5, r: 0.65, k: 7.0e5, c: 1.1e5, steer: 70 * D2, brake: false, maxSink: 3.6, width: 0.45, twin: 0.55 },
+    { id: 'WL', part: 'gearWL', attach: [-6.0, -3.6, 2.0], ext: 2.3, travel: 0.55, r: 0.7, k: 3.4e6, c: 4.8e5, steer: 0, brake: true, maxSink: 3.8, width: 0.5, twin: 1.2, rows: 2 },
+    { id: 'WR', part: 'gearWR', attach: [6.0, -3.6, 2.0], ext: 2.3, travel: 0.55, r: 0.7, k: 3.4e6, c: 4.8e5, steer: 0, brake: true, maxSink: 3.8, width: 0.5, twin: 1.2, rows: 2 },
+    { id: 'BL', part: 'gearBL', attach: [-2.1, -3.6, 5.5], ext: 2.3, travel: 0.55, r: 0.7, k: 3.4e6, c: 4.8e5, steer: 0, brake: true, maxSink: 3.8, width: 0.5, twin: 1.2, rows: 3 },
+    { id: 'BR', part: 'gearBR', attach: [2.1, -3.6, 5.5], ext: 2.3, travel: 0.55, r: 0.7, k: 3.4e6, c: 4.8e5, steer: 0, brake: true, maxSink: 3.8, width: 0.5, twin: 1.2, rows: 3 },
+  ],
+};
+
+// ---------------------------------------------------------------- MJ-350
+// Fictional long-haul widebody twin.
+const MJ350 = {
+  id: 'mj350',
+  big: true, scale: 1.6, size: 64,
+  spawn: { toFlaps: 1, finalThrottle: 0.48, patternSpeed: 98, patternThrottle: 0.55, cruiseSpeed: 132, cruiseThrottle: 0.53 },
+  name: 'Meridian MJ-350',
+  role: 'Long-haul widebody twin',
+  blurb: '230 t, two very large turbofans, 65 m span. Lots of thrust; an engine failure needs a big rudder input.',
+  livery: { base: '#f7f7f9', stripe: '#7a1f2b', accent: '#c9a227', tail: '#7a1f2b', name: 'AEROVALE', reg: 'MV-3502' },
+  fuel: 45000, maxFuel: 140000,
+  inertia: [2.4e7, 3.5e7, 1.2e7],
+  vspeeds: { vs0: 113, vr: 150, vref: 140, vmo: 330, vfe: [330, 255, 235, 215, 185] },
+  maxBank: 67,
+  limits: { pos: 3.75, neg: -1.5 },
+  fbw: { maxP: 0.2, maxQ: 0.09, qRef: 3000, alphaProt: 13 * D2, kp: 3.2, ki: 2.2, rollKp: 2.6 },
+  flaps: { detents: [0, 0.25, 0.5, 0.75, 1], labels: ['UP', '1', '5', '20', '30'], rate: 0.08 },
+  gearTime: 9,
+  chase: { dist: 86, height: 17 },
+  cockpitEye: [-0.6, 0.9, -29.9],
+  sound: { type: 'jet' },
+  model: {
+    fuselage: {
+      segments: 44,
+      stations: tube(-33.4, 33.4, 3.05, 3.0, 7.5, 19, 1.8),
+      sections: [
+        { part: 'nose', z0: -33.4, z1: -25 }, { part: 'cabinF', z0: -25, z1: -8 }, { part: 'center', z0: -8, z1: 8 },
+        { part: 'cabinA', z0: 8, z1: 20 }, { part: 'tail', z0: 20, z1: 33.4 },
+      ],
+      windows: { z0: -24, z1: 24, pitch: 0.6, y: 0.55, h: 0.48, w: 0.32 },
+      windscreen: { z: [-31.5, -29.0], y: [0.55, 1.65] },
+      doors: [-24.3, -10.5, 6, 22.5],
+    },
+    wings: [{
+      side: 1, y0: -1.9, dihedral: 6 * D2, thick: [0.14, 0.11, 0.09],
+      stations: [[2.8, -7.8, 13.0], [11.0, -2.7, 8.0], [32.4, 10.3, 2.6]],
+      split: 11.0,
+      winglet: { h: 2.6, sweep: 1.8, chordTop: 0.8 },
+      flaps: [[3.4, 10.6, 0.74], [11.4, 22, 0.76]],
+      ailerons: [[23, 30.5, 0.73]],
+      spoilers: [[4.0, 10.4], [11.8, 21.5]],
+    }],
+    hstab: { y0: 1.6, dihedral: 7 * D2, stations: [[0.4, 22.0, 7.0], [10.7, 27.5, 2.4]], elevFrac: 0.7, thick: 0.1 },
+    vfin: { stations: [[3.0, 20.5, 8.6], [11.2, 27.5, 3.0]], rudFrac: 0.66, thick: 0.1 },
+    engines: [
+      { part: 'engL', kind: 'turbofan', pos: [-9.7, -2.9, -6.8], r: 1.8, len: 7.0, pylonH: 1.0 },
+      { part: 'engR', kind: 'turbofan', pos: [9.7, -2.9, -6.8], r: 1.8, len: 7.0, pylonH: 1.0 },
+    ],
+  },
+  parts: [
+    { id: 'center', parent: null, mass: 60000, c: [0, -0.4, 0], health: 520, crush: 3.5, fragility: 0.9 },
+    { id: 'cabinF', parent: 'center', mass: 18000, c: [0, 0, -16], health: 300, crush: 3.0, fragility: 1.0 },
+    { id: 'nose', parent: 'cabinF', mass: 5000, c: [0, -0.2, -29.5], health: 170, crush: 2.5, fragility: 1.2 },
+    { id: 'cabinA', parent: 'center', mass: 15000, c: [0, 0.1, 14], health: 270, crush: 3.0, fragility: 1.0 },
+    { id: 'tail', parent: 'cabinA', mass: 6000, c: [0, 1, 26.5], health: 190, crush: 3.0, fragility: 1.0 },
+    { id: 'vfin', parent: 'tail', mass: 2500, c: [0, 7, 25], health: 120, crush: 2, fragility: 1.4 },
+    { id: 'hstabL', parent: 'tail', mass: 2000, c: [-5.3, 2.2, 25.8], health: 100, crush: 2, fragility: 1.5 },
+    { id: 'hstabR', parent: 'tail', mass: 2000, c: [5.3, 2.2, 25.8], health: 100, crush: 2, fragility: 1.5 },
+    { id: 'wingLI', parent: 'center', mass: 16000, c: [-6.9, -1.4, -2.6], health: 260, crush: 3, fragility: 1.0, fuel: 0.6 },
+    { id: 'wingRI', parent: 'center', mass: 16000, c: [6.9, -1.4, -2.6], health: 260, crush: 3, fragility: 1.0, fuel: 0.6 },
+    { id: 'wingLO', parent: 'wingLI', mass: 7000, c: [-21.7, 0.2, 5.1], health: 160, crush: 2.2, fragility: 1.3, fuel: 0.4 },
+    { id: 'wingRO', parent: 'wingRI', mass: 7000, c: [21.7, 0.2, 5.1], health: 160, crush: 2.2, fragility: 1.3, fuel: 0.4 },
+    { id: 'engL', parent: 'wingLI', mass: 8000, c: [-9.7, -2.9, -6.8], health: 140, crush: 2.5, fragility: 1.3 },
+    { id: 'engR', parent: 'wingRI', mass: 8000, c: [9.7, -2.9, -6.8], health: 140, crush: 2.5, fragility: 1.3 },
+    { id: 'gearN', parent: 'cabinF', mass: 1200, c: [0, -4, -27], health: 70, crush: 7, fragility: 0.8, gear: true },
+    { id: 'gearL', parent: 'wingLI', mass: 6000, c: [-5.5, -4, 1.8], health: 110, crush: 7, fragility: 0.8, gear: true },
+    { id: 'gearR', parent: 'wingRI', mass: 6000, c: [5.5, -4, 1.8], health: 110, crush: 7, fragility: 0.8, gear: true },
+  ],
+  surfaces: [
+    ...wingSurf({ ix: 6.9, iy: -1.35, iz: -2.6, ia: 122, ic: 10.5, ox: 21.7, oy: 0.4, oz: 5.1, oa: 100, oc: 5.3, dh: 6 }),
+    ...tailSurf({ hx: 5.5, hy: 2.2, hz: 25.9, ha: 48, hc: 4.7, vy: 7.1, vz: 25.45, va: 53, vc: 5.8 }),
+  ],
+  bodyDrag: { fwd: 2.9, side: 170, vert: 220, part: 'center' },
+  engines: [
+    { id: 'L', part: 'engL', pos: [-9.7, -2.9, -6.8], type: 'jet', maxThrust: 400000, idle: 0.22, spool: 0.26, fuelFlow: 3.4 },
+    { id: 'R', part: 'engR', pos: [9.7, -2.9, -6.8], type: 'jet', maxThrust: 400000, idle: 0.22, spool: 0.26, fuelFlow: 3.4 },
+  ],
+  gears: [
+    { id: 'N', part: 'gearN', attach: [0, -2.4, -27], ext: 2.3, travel: 0.48, r: 0.6, k: 6.0e5, c: 9.0e4, steer: 70 * D2, brake: false, maxSink: 3.6, width: 0.42, twin: 0.55 },
+    { id: 'L', part: 'gearL', attach: [-5.5, -2.5, 1.8], ext: 2.2, travel: 0.52, r: 0.65, k: 3.0e6, c: 4.4e5, steer: 0, brake: true, maxSink: 3.8, width: 0.48, twin: 1.1, rows: 3 },
+    { id: 'R', part: 'gearR', attach: [5.5, -2.5, 1.8], ext: 2.2, travel: 0.52, r: 0.65, k: 3.0e6, c: 4.4e5, steer: 0, brake: true, maxSink: 3.8, width: 0.48, twin: 1.1, rows: 3 },
+  ],
+};
+
+// ---------------------------------------------------------------- CT-72
+// Fictional high-wing regional turboprop with a T-tail.
+const CT72 = {
+  id: 'ct72',
+  big: true, scale: 0.7, size: 28,
+  spawn: { toFlaps: 1, finalThrottle: 0.5, patternSpeed: 65, patternThrottle: 0.6, cruiseSpeed: 120, cruiseThrottle: 0.8 },
+  name: 'Corvid CT-72',
+  role: 'High-wing regional turboprop',
+  blurb: '20 t, two six-blade turboprops, T-tail, 70 seats. Short field, slow and steady, punchy prop wash.',
+  livery: { base: '#f7f7f4', stripe: '#1f6f7a', accent: '#e07a26', tail: '#1f6f7a', name: 'AEROVALE', reg: 'MV-7203' },
+  fuel: 2500, maxFuel: 5000,
+  inertia: [4.5e5, 7.5e5, 4.0e5],
+  vspeeds: { vs0: 85, vr: 105, vref: 110, vmo: 250, vfe: [250, 185, 150] },
+  maxBank: 60,
+  limits: { pos: 3.8, neg: -1.5 },
+  fbw: { maxP: 0.4, maxQ: 0.16, qRef: 1800, alphaProt: 14 * D2, kp: 2.4, ki: 1.8, rollKp: 2.0 },
+  flaps: { detents: [0, 0.5, 1], labels: ['UP', '15', '30'], rate: 0.15 },
+  gearTime: 7,
+  chase: { dist: 40, height: 8 },
+  cockpitEye: [-0.45, 0.55, -11.3],
+  cockpitScale: 0.72,
+  sound: { type: 'prop' },
+  model: {
+    fuselage: {
+      segments: 32,
+      stations: tube(-13.6, 13.6, 1.4, 1.38, 3.6, 9, 1.0),
+      sections: [
+        { part: 'nose', z0: -13.6, z1: -9 }, { part: 'cabinF', z0: -9, z1: -2 }, { part: 'center', z0: -2, z1: 3 },
+        { part: 'cabinA', z0: 3, z1: 8 }, { part: 'tail', z0: 8, z1: 13.6 },
+      ],
+      windows: { z0: -8.6, z1: 6.5, pitch: 0.76, y: 0.25, h: 0.36, w: 0.28 },
+      windscreen: { z: [-12.4, -11.2], y: [0.25, 0.85] },
+      doors: [-8.9, 6.9],
+    },
+    wings: [{
+      side: 1, y0: 1.5, dihedral: 2 * D2, thick: [0.15, 0.14, 0.12],
+      stations: [[1.0, 0.0, 2.57], [8.0, 0.0, 2.57], [13.5, 0.4, 1.4]],
+      split: 8.0,
+      winglet: null,
+      flaps: [[1.4, 7.8, 0.72]],
+      ailerons: [[8.6, 12.8, 0.72]],
+      spoilers: [],
+    }],
+    hstab: { y0: 6.4, dihedral: 0, stations: [[0.3, 11.0, 2.2], [3.65, 11.8, 1.3]], elevFrac: 0.62, thick: 0.1 },
+    vfin: { stations: [[1.3, 7.5, 4.5], [6.35, 10.6, 2.4]], rudFrac: 0.62, thick: 0.11 },
+    engines: [
+      { part: 'engL', kind: 'turboprop', pos: [-4.1, 1.15, -3.3], r: 1.96, blades: 6, nacelle: { r: 0.62, len: 6.4 } },
+      { part: 'engR', kind: 'turboprop', pos: [4.1, 1.15, -3.3], r: 1.96, blades: 6, nacelle: { r: 0.62, len: 6.4 } },
+    ],
+  },
+  parts: [
+    { id: 'center', parent: null, mass: 5000, c: [0, 0.3, 0.3], health: 200, crush: 3.2, fragility: 1.0 },
+    { id: 'cabinF', parent: 'center', mass: 2200, c: [0, 0, -5.5], health: 130, crush: 3.0, fragility: 1.0 },
+    { id: 'nose', parent: 'cabinF', mass: 900, c: [0, -0.1, -11.5], health: 80, crush: 2.5, fragility: 1.2 },
+    { id: 'cabinA', parent: 'center', mass: 1800, c: [0, 0.1, 5.5], health: 120, crush: 3.0, fragility: 1.0 },
+    { id: 'tail', parent: 'cabinA', mass: 800, c: [0, 0.6, 10.8], health: 80, crush: 2.8, fragility: 1.1 },
+    { id: 'vfin', parent: 'tail', mass: 350, c: [0, 3.8, 10], health: 60, crush: 2, fragility: 1.4 },
+    { id: 'hstabL', parent: 'vfin', mass: 150, c: [-1.9, 6.4, 11.8], health: 40, crush: 2, fragility: 1.5 },
+    { id: 'hstabR', parent: 'vfin', mass: 150, c: [1.9, 6.4, 11.8], health: 40, crush: 2, fragility: 1.5 },
+    { id: 'wingLI', parent: 'center', mass: 1200, c: [-4.5, 1.6, 1.0], health: 110, crush: 3, fragility: 1.0, fuel: 0.7 },
+    { id: 'wingRI', parent: 'center', mass: 1200, c: [4.5, 1.6, 1.0], health: 110, crush: 3, fragility: 1.0, fuel: 0.7 },
+    { id: 'wingLO', parent: 'wingLI', mass: 500, c: [-10.7, 1.8, 0.9], health: 70, crush: 2.2, fragility: 1.3, fuel: 0.3 },
+    { id: 'wingRO', parent: 'wingRI', mass: 500, c: [10.7, 1.8, 0.9], health: 70, crush: 2.2, fragility: 1.3, fuel: 0.3 },
+    { id: 'engL', parent: 'wingLI', mass: 900, c: [-4.1, 1.1, -1], health: 70, crush: 2.5, fragility: 1.3 },
+    { id: 'engR', parent: 'wingRI', mass: 900, c: [4.1, 1.1, -1], health: 70, crush: 2.5, fragility: 1.3 },
+    { id: 'gearN', parent: 'cabinF', mass: 120, c: [0, -1.6, -9], health: 35, crush: 6, fragility: 0.8, gear: true },
+    { id: 'gearL', parent: 'center', mass: 350, c: [-1.85, -1.6, 0.9], health: 50, crush: 6, fragility: 0.8, gear: true },
+    { id: 'gearR', parent: 'center', mass: 350, c: [1.85, -1.6, 0.9], health: 50, crush: 6, fragility: 0.8, gear: true },
+  ],
+  surfaces: [
+    ...wingSurf({ ix: 4.5, iy: 1.6, iz: 0.64, ia: 20.6, ic: 2.57, ox: 10.75, oy: 1.85, oz: 0.7, oa: 10.9, oc: 1.98, dh: 2, cla: 5.2, cl0: 0.32, stall: 15, fg: 0.2, fst: 0.16, ofg: 0.05, ofst: 0.05, ag: 0.17 }),
+    ...tailSurf({ hx: 1.9, hy: 6.4, hz: 11.85, ha: 5.85, hc: 1.75, eg: -0.3, vy: 3.8, vz: 9.6, va: 17, vc: 3.4 }),
+  ],
+  bodyDrag: { fwd: 0.9, side: 30, vert: 40, part: 'center' },
+  engines: [
+    { id: 'L', part: 'engL', pos: [-4.1, 1.15, -3.3], type: 'prop', power: 2050000, staticThrust: 33000, idle: 0.2, spool: 1.2, fuelFlow: 0.17, torque: 0 },
+    { id: 'R', part: 'engR', pos: [4.1, 1.15, -3.3], type: 'prop', power: 2050000, staticThrust: 33000, idle: 0.2, spool: 1.2, fuelFlow: 0.17, torque: 0 },
+  ],
+  gears: [
+    { id: 'N', part: 'gearN', attach: [0, -0.9, -9.0], ext: 0.95, travel: 0.22, r: 0.36, k: 1.0e5, c: 1.0e4, steer: 60 * D2, brake: false, maxSink: 3.4, width: 0.22, twin: 0.4 },
+    { id: 'L', part: 'gearL', attach: [-1.85, -0.9, 0.9], ext: 0.8, travel: 0.25, r: 0.45, k: 5.7e5, c: 5.6e4, steer: 0, brake: true, maxSink: 3.6, width: 0.28, twin: 0.62 },
+    { id: 'R', part: 'gearR', attach: [1.85, -0.9, 0.9], ext: 0.8, travel: 0.25, r: 0.45, k: 5.7e5, c: 5.6e4, steer: 0, brake: true, maxSink: 3.6, width: 0.28, twin: 0.62 },
+  ],
+};
+
+export const AIRCRAFT = { mj200: MJ200, mj900: MJ900, mj350: MJ350, ct72: CT72, k1: K1 };
+export const AIRCRAFT_LIST = [MJ200, MJ350, MJ900, CT72, K1];

@@ -2,7 +2,17 @@
 
 Symulator lotów i katastrof 3D działający w przeglądarce: fizyka lotu, uszkodzenia i rozpad samolotu na części, służby ratunkowe (straż pożarna z działkami wodnymi, karetki, policja, śmigłowiec, łodzie), ewakuacja po rękawach, pogoda, dzień i noc oraz powtórki w zwolnionym tempie.
 
-**Zagraj:** po włączeniu GitHub Pages gra działa pod adresem `https://<twoja-nazwa>.github.io/bruno-air/`.
+**Zagraj:** po włączeniu GitHub Pages gra działa pod adresem `https://pabo-ai.github.io/Bruno-air/`.
+
+## Samoloty
+- **Meridian MJ-200**: dwusilnikowy wąskokadłubowiec (64 t)
+- **Meridian MJ-350**: dalekodystansowy szerokokadłubowiec (230 t)
+- **Meridian MJ-900 Atlas**: dwupokładowy, czterosilnikowy olbrzym (420 t, 80 m rozpiętości)
+- **Corvid CT-72**: regionalny turbośmigłowiec z usterzeniem T (20 t)
+- **Kestrel K-1**: lekki samolot szkolny
+
+## Katastrofy
+Poszycie rozrywa się w miejscach uderzeń i odpada płatami, pod spodem widać wręgi i wnętrze kabiny. Skrzydła i ogon wyginają się przed oderwaniem, kadłub pęka na puste w środku sekcje, a koła z oderwanego podwozia toczą się dalej same. Na ziemi zostają bruzdy i ślady spalenizny. Wszystko da się obejrzeć w powtórce.
 
 ## Jako aplikacja na iPadzie / iPhonie
 1. Otwórz adres gry w Safari.

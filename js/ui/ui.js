@@ -122,6 +122,7 @@ export class UI {
       h += '<h3>Live malfunctions</h3><div class="toggles">';
       for (const m of MALFUNCTIONS) {
         if (m.twin && !twin) continue;
+        if (m.quad && !(fm && fm.engines.length > 2)) continue;
         const on = this.game.malState[m.key] || false;
         h += `<label class="tg"><input type="checkbox" data-mal="${m.key}" ${on ? 'checked' : ''}><span>${esc(m.label)}</span></label>`;
       }

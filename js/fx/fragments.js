@@ -36,7 +36,7 @@ export class Fragments {
     this.group = new THREE.Group();
     this.group.name = 'fragments';
     scene.add(this.group);
-    this.max = { low: 90, medium: 200, high: 380, ultra: 650 }[quality] || 300;
+    this.max = { low: 120, medium: 260, high: 480, ultra: 800 }[quality] || 300;
     this.list = [];
     this.matCache = new Map();
     this._acc = 0;
@@ -70,6 +70,9 @@ export class Fragments {
     const nm = new THREE.Matrix3();
     for (const mesh of meshes) {
       if (!mesh.isMesh || !mesh.visible || !mesh.geometry || !mesh.geometry.attributes.position) continue;
+      if (mesh.userData.noShatter) continue;
+      const only = opts.only ? opts.only.get(mesh) : null;
+      if (opts.only && !only) continue;
       let vis = true;
       mesh.traverseAncestors((a) => { if (!a.visible) vis = false; });
       if (!vis) continue;
@@ -79,13 +82,14 @@ export class Fragments {
       const idx = g.index ? g.index.array : null;
       const nt = idx ? idx.length / 3 : P.count / 3;
       const mat = this._mat(mesh.material);
-      for (let t = 0; t < nt; t++) {
+      for (let t0 = 0; t0 < (only ? only.length : nt); t0++) {
+        const t = only ? only[t0] : t0;
         const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
         pA.fromBufferAttribute(P, i0).applyMatrix4(mesh.matrixWorld);
         pB.fromBufferAttribute(P, i1).applyMatrix4(mesh.matrixWorld);
         pC.fromBufferAttribute(P, i2).applyMatrix4(mesh.matrixWorld);
         const area = _v.subVectors(pB, pA).cross(_w.subVectors(pC, pA)).length() * 0.5;
-        if (area < 1e-6) continue;
+        if (!(area >= 1e-6) || !isFinite(area)) continue;
         const tri = { p: [pA.clone(), pB.clone(), pC.clone()], area, mat, c: pA.clone().add(pB).add(pC).divideScalar(3) };
         if (N) tri.n = [i0, i1, i2].map((i) => new THREE.Vector3().fromBufferAttribute(N, i).applyMatrix3(nm).normalize());
         if (U) tri.uv = [i0, i1, i2].map((i) => [U.getX(i), U.getY(i)]);
@@ -94,8 +98,8 @@ export class Fragments {
       }
     }
     if (!tris.length) return [];
-    const allowed = Math.max(4, Math.min(opts.maxPieces || 80, Math.floor(this.max * 1.5) - this.list.length));
-    this._budget(Math.min(allowed, 40));
+    const allowed = Math.max(opts.minPieces || 4, Math.min(opts.maxPieces || 80, Math.floor(this.max * 1.5) - this.list.length));
+    this._budget(Math.min(allowed, 60));
     // bucket by a jittered grid; grow the cell until the piece count fits the budget
     let cell = opts.cell || 1.5;
     let buckets;
@@ -120,6 +124,7 @@ export class Fragments {
       for (const t of list) { c.addScaledVector(t.c, t.area); A += t.area; }
       if (A < 0.002) continue;
       c.divideScalar(A);
+      if (!isFinite(c.x + c.y + c.z)) continue;
       const n = list.length * 3;
       const pos = new Float32Array(n * 3);
       const nor = list[0].n ? new Float32Array(n * 3) : null;
@@ -207,6 +212,26 @@ export class Fragments {
     }
   }
 
+  // a detached wheel: sphere collider so it rolls, bounces and wobbles away
+  wheel(obj, radius, pos, q, vel, axisW, t) {
+    this._budget(1);
+    const mass = 60 + radius * radius * 900;
+    const box = new THREE.Box3(new THREE.Vector3(-radius, -radius, -radius), new THREE.Vector3(radius, radius, radius));
+    const f = new Fragment(obj, mass, box, t);
+    f.sphere = radius;
+    f.shared = true;
+    f.pos.copy(pos); f.q.copy(q); f.vel.copy(vel);
+    // spin about the axle to match the ground speed
+    const v = vel.length();
+    f.toBodyDir(axisW, f.w).multiplyScalar(-v / radius * 0.9);
+    f.w.add(_w.set((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2));
+    obj.position.copy(pos); obj.quaternion.copy(q);
+    this.group.add(obj);
+    this.list.push(f);
+    f.track.push(t, pos.x, pos.y, pos.z, q.x, q.y, q.z, q.w);
+    return f;
+  }
+
   step(dt, env) {
     this._acc += dt;
     if (this._acc < 1 / 60) return;
@@ -223,7 +248,18 @@ export class Fragments {
       env.ground(f.pos.x, f.pos.z, _g);
       const top = Math.max(_g.h, _g.surface === 'water' ? _g.wl : -1e9);
       let contacts = null, wet = false;
-      if (f.pos.y - top < f.radius + 1) {
+      if (f.sphere && f.pos.y - top < f.sphere + 1) {
+        contacts = [];
+        env.ground(f.pos.x, f.pos.z, _g);
+        if (_g.surface === 'water' && f.pos.y < _g.wl) wet = true;
+        else {
+          const n = new THREE.Vector3(_g.nx, _g.ny, _g.nz);
+          const pen = (_g.h - (f.pos.y - f.sphere)) * _g.ny;
+          if (pen > 0) contacts.push({ r: f.toBodyDir(n.clone().multiplyScalar(-f.sphere), new THREE.Vector3()), n, pen, mu: 0.95, e: 0.35 });
+        }
+        // rolling resistance
+        if (contacts.length) f.w.multiplyScalar(Math.max(0, 1 - h * 0.25));
+      } else if (f.pos.y - top < f.radius + 1) {
         contacts = [];
         for (const r of f.probes) {
           f.toWorldPoint(r, _P);

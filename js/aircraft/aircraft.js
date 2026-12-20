@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { FlightModel } from './flightmodel.js';
 import { buildAircraftModel } from './builder.js';
-import { deformMesh, finishDeform, resetMesh } from '../damage/deform.js';
+import { deformMesh, finishDeform, resetMesh, tearMesh, collapseTris } from '../damage/deform.js';
 import { Debris } from '../fx/debris.js';
 import { clamp, DEG } from '../core/math.js';
 
@@ -19,7 +19,11 @@ export class Aircraft {
     scene.add(this.group);
     for (const [id, pr] of Object.entries(this.model.probes)) this.fm.setProbes(id, pr.pts, pr.area);
     // gear parts get a single probe at the wheel so detached gear still collides as debris
-    this.big = def.id === 'mj200';
+    this.big = !!def.big;
+    this.S = def.scale || 1; // size relative to the MJ-200 (fire, deformation, fragments)
+    this.bends = {};
+    this._tearT = {};
+    this._fireSpots = 0;
     this.deformSeed = 1;
     this.dirtyMeshes = new Set();
     this.engineEmitters = [];
@@ -90,7 +94,7 @@ export class Aircraft {
     const beacon = (t % 1.0) < 0.12 && this.fm.engines.some((e) => e.alive && e.n1 > 0.1);
     for (const s of L.beacons) show(s, beacon ? vis : 0);
     const landing = v.gear > 0.9 && this.fm.tel.agl < 3000;
-    L.landing.intensity = landing ? 4000 * this.night * (this.big ? 3 : 0.6) : 0;
+    L.landing.intensity = landing ? 4000 * this.night * (this.big ? 3 * this.S : 0.6) : 0;
     show(L.landingGlow, landing ? 0.3 + 0.7 * this.night : 0);
   }
 
@@ -123,6 +127,7 @@ export class Aircraft {
   }
   resetDeformation() {
     for (const p of Object.values(this.model.parts)) for (const m of p.meshes) resetMesh(m);
+    for (const id of Object.keys(this.bends)) this._setBend(id, null);
   }
 
   // ---------------------------------------------------------------- events
@@ -132,22 +137,24 @@ export class Aircraft {
     for (const e of fm.events) {
       switch (e.type) {
         case 'impact': {
-          const big = this.big;
+          const big = this.big, S = this.S;
           const part = fm.parts[e.part];
           let amount, radius, soot;
           if (e.strong) {
-            amount = clamp((e.s - part.crush * 0.4) * (big ? 0.05 : 0.022), 0.04, big ? 1.5 : 0.45);
-            radius = big ? 1.1 + Math.min(3, e.s * 0.07) : 0.3 + Math.min(0.9, e.s * 0.025);
+            amount = clamp((e.s - part.crush * 0.4) * (big ? 0.05 * S : 0.022), 0.04, big ? 1.5 * S : 0.45);
+            radius = big ? (1.1 + Math.min(3, e.s * 0.07)) * S : 0.3 + Math.min(0.9, e.s * 0.025);
             soot = 0.45;
           } else {
-            amount = big ? 0.035 : 0.012;
-            radius = big ? 0.9 : 0.28;
+            amount = big ? 0.035 * S : 0.012;
+            radius = big ? 0.9 * S : 0.28;
             soot = 0.22;
           }
+          if (ctx.scars && e.surface !== 'water') ctx.scars.mark('ac:' + e.part, e.pos, fm.vel, this._scarWidth(e.part), time, ctx.env || world.env);
           const dir = _v.copy(e.nBody);
           const seed = this.deformSeed++;
           this.deformPart(e.part, e.r, dir, amount, radius, seed, soot);
           if (replay) replay.event({ t: time, type: 'deform', target: 'ac', part: e.part, point: e.r.toArray(), dir: dir.toArray(), amount, radius, seed, soot });
+          if (e.strong) this._crashDetail(e.part, e.r, dir, e.s, ctx, fm.vel, null);
           if (e.strong) {
             fx.impact(e.pos, e.n, e.s, e.vt, e.surface, fm.vel);
             if (e.s > 6) {
@@ -184,10 +191,11 @@ export class Aircraft {
         }
         case 'hullLoss': {
           const p = fm.pos.clone();
-          const k = Math.min(2.2, 0.5 + fm.fuel / (this.big ? 6000 : 80));
+          const k = Math.min(2.2, 0.5 + fm.fuel / (this.big ? 6000 * this.S : 80));
           if (fm.fuel > (this.big ? 300 : 5) && !this._inWater()) {
-            fx.explosion(p, k * (this.big ? 1.6 : 0.6), fm.vel);
-            if (replay) replay.event({ t: time, type: 'fx', kind: 'explosion', pos: p.toArray(), size: k * (this.big ? 1.6 : 0.6), vel: fm.vel.toArray() });
+            const size = k * (this.big ? 1.6 * Math.sqrt(this.S) : 0.6);
+            fx.explosion(p, size, fm.vel);
+            if (replay) replay.event({ t: time, type: 'fx', kind: 'explosion', pos: p.toArray(), size, vel: fm.vel.toArray() });
             audio && audio.explosion(k);
             camera && camera.shake(2.5);
             this._wreckFire(ctx);
@@ -251,8 +259,8 @@ export class Aircraft {
     const getPos = (out) => { if (!alive()) return false; return this._attachedPoint(pt)(out); };
     const vel = () => this.fm.vel;
     const t0 = ctx.time;
-    const fire = ctx.fx.addEmitter({ kind: 'fire', getPos, getVel: vel, rate: 60, intensity: 1, size: this.big ? 1.6 : 0.5, t0 });
-    const smoke = ctx.fx.addEmitter({ kind: 'smoke', getPos, getVel: vel, rate: 25, intensity: 1, size: this.big ? 2.5 : 0.8, color: [0.05, 0.05, 0.05], alpha: 0.8, grow: 7, t0 });
+    const fire = ctx.fx.addEmitter({ kind: 'fire', getPos, getVel: vel, rate: 60, intensity: 1, size: this.big ? 1.6 * this.S : 0.5, t0 });
+    const smoke = ctx.fx.addEmitter({ kind: 'smoke', getPos, getVel: vel, rate: 25, intensity: 1, size: this.big ? 2.5 * this.S : 0.8, color: [0.05, 0.05, 0.05], alpha: 0.8, grow: 7, t0 });
     this.engineEmitters[i] = { fire, smoke };
     if (ctx.replay) ctx.replay.event({ t: t0, type: 'note', text: 'engine fire' });
   }
@@ -262,7 +270,7 @@ export class Aircraft {
     if (!eng) return;
     const part = eng.part, pt = eng.exhaust.clone();
     const getPos = (out) => { if (!(this.fm.parts[part] && this.fm.parts[part].attached)) return false; return this._attachedPoint(pt)(out); };
-    const smoke = ctx.fx.addEmitter({ kind: 'smoke', getPos, getVel: () => this.fm.vel, rate: 18, intensity: Math.min(1, k + 0.3), size: this.big ? 1.8 : 0.6, color: [0.18, 0.18, 0.19], alpha: 0.55, grow: 6, t0: ctx.time });
+    const smoke = ctx.fx.addEmitter({ kind: 'smoke', getPos, getVel: () => this.fm.vel, rate: 18, intensity: Math.min(1, k + 0.3), size: this.big ? 1.8 * this.S : 0.6, color: [0.18, 0.18, 0.19], alpha: 0.55, grow: 6, t0: ctx.time });
     this.engineEmitters[i] = { smoke, fire: null };
   }
   _wreckFire(ctx) {
@@ -273,10 +281,11 @@ export class Aircraft {
     const spots = [];
     for (const p of Object.values(fm.parts)) if (p.attached && !p.gear && (p.fuel > 0 || p.parent === null)) spots.push(p.c.clone().add(fm.cgOffset));
     if (!spots.length) spots.push(fm.cgOffset.clone());
-    for (const s of spots.slice(0, 4)) {
+    for (const s of spots.slice(0, 6)) {
       const getPos = this._attachedPoint(s);
-      ctx.fx.addEmitter({ kind: 'fire', getPos, rate: 70, intensity: 1, size: this.big ? 5 : 1.3, t0, duration: 240 });
-      ctx.fx.addEmitter({ kind: 'smoke', getPos, rate: 10, intensity: 1, size: this.big ? 6 : 2, color: [0.06, 0.06, 0.06], alpha: 0.85, grow: 6, t0, duration: 260 });
+      ctx.fx.addEmitter({ kind: 'fire', getPos, rate: 70, intensity: 1, size: this.big ? 5 * this.S : 1.3, t0, duration: 240 });
+      ctx.fx.addEmitter({ kind: 'smoke', getPos, rate: 10, intensity: 1, size: this.big ? 6 * this.S : 2, color: [0.06, 0.06, 0.06], alpha: 0.85, grow: 6, t0, duration: 260 });
+      if (ctx.scars) { const wp = new THREE.Vector3(); getPos(wp); ctx.scars.burn(wp, (this.big ? 16 : 5) * this.S, t0, ctx.env || ctx.world.env); }
     }
   }
 
@@ -302,12 +311,21 @@ export class Aircraft {
     d.w.add(_v.set((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2));
     if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'detach', parts: e.parts.slice(), debrisId: d.id });
     d.solid = e.parts.every((id) => id.startsWith('eng') || id.startsWith('gear'));
+    // wheels come off detached gear and roll away on their own
+    this._releaseWheels(e.parts, d, ctx);
     const thr = this.big ? 24 : 16;
-    if (!d.solid && e.severity > thr) this.shatterDebris(d, ctx, e.severity, e.pos);
-    else if (e.parts.some((id) => id.startsWith('cabin') || id === 'tail') && ctx.fragments) {
+    const fuselage = e.parts.some((id) => id.startsWith('cabin') || id === 'tail' || id === 'nose' || id === 'center');
+    // fuselage sections usually stay as big hollow tubes (like the real thing) unless the hit is extreme
+    if (!d.solid && e.severity > thr * (fuselage && e.parts.length <= 2 ? 1.8 : 1)) this.shatterDebris(d, ctx, e.severity, e.pos);
+    else if (fuselage && ctx.fragments) {
       // an open fuselage end spills some of the cabin
       const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(this.fm.q);
-      ctx.fragments.spill(e.pos, axis, 3, (p, out) => out.copy(e.vel), ctx.time, this.big ? 10 : 0);
+      ctx.fragments.spill(e.pos, axis, 3 * this.S, (p, out) => out.copy(e.vel), ctx.time, this.big ? Math.round(12 * this.S) : 0);
+      // ragged edges where the section tore apart
+      if (this.big) for (const id of e.parts) if (this.model.parts[id]) {
+        const bp = this._breakPoint(e.part);
+        if (bp) this._tear(id, bp, (1.6 + Math.random()) * this.S, ctx, d.vel, 'debris');
+      }
     }
     // effects at the break point
     ctx.fx.impact(e.pos, _v2.set(0, 1, 0), 18, 10, 'asphalt', e.vel);
@@ -317,12 +335,14 @@ export class Aircraft {
     if (e.fuel > (this.big ? 200 : 4) || engine) {
       const env = ctx.world.env;
       const getPos = (out) => { out.copy(d.pos); return !(d.shattered && d.pos.y - env.groundHeight(d.pos.x, d.pos.z) > 4); };
-      ctx.fx.addEmitter({ kind: 'fire', getPos, getVel: () => d.vel, rate: 45, intensity: Math.min(1.5, 0.5 + e.fuel / 1500), size: this.big ? 2.2 : 0.6, t0, duration: 180 });
-      ctx.fx.addEmitter({ kind: 'smoke', getPos, getVel: () => d.vel, rate: 12, intensity: 1, size: this.big ? 3.5 : 1.2, color: [0.06, 0.06, 0.06], alpha: 0.8, grow: 6, t0, duration: 200 });
-      // fuel spilling from the wing root
+      ctx.fx.addEmitter({ kind: 'fire', getPos, getVel: () => d.vel, rate: 45, intensity: Math.min(1.5, 0.5 + e.fuel / 1500), size: this.big ? 2.2 * this.S : 0.6, t0, duration: 180 });
+      ctx.fx.addEmitter({ kind: 'smoke', getPos, getVel: () => d.vel, rate: 12, intensity: 1, size: this.big ? 3.5 * this.S : 1.2, color: [0.06, 0.06, 0.06], alpha: 0.8, grow: 6, t0, duration: 200 });
+      // fuel spilling from the wing root, burning on the stub and trailing behind
       if (e.fuel > (this.big ? 500 : 10)) {
         const root = e.cgDesign.clone().multiplyScalar(0.4);
-        ctx.fx.addEmitter({ kind: 'fire', getPos: this._attachedPoint(root), getVel: () => this.fm.vel, rate: 40, intensity: 1, size: this.big ? 1.8 : 0.5, t0, duration: 90 });
+        const stub = this._attachedPoint(root);
+        ctx.fx.addEmitter({ kind: 'fire', getPos: stub, getVel: () => this.fm.vel, rate: 40, intensity: 1, size: this.big ? 1.8 * this.S : 0.5, t0, duration: 90 });
+        ctx.fx.addEmitter({ kind: 'smoke', getPos: stub, getVel: () => this.fm.vel, rate: 10, intensity: 1, size: this.big ? 2.4 * this.S : 0.8, color: [0.05, 0.05, 0.05], alpha: 0.8, grow: 6, t0, duration: 120 });
       }
     }
   }
@@ -336,15 +356,16 @@ export class Aircraft {
     const wW = d.w.clone().applyQuaternion(d.q);
     const velAt = (p, out) => out.copy(wW).cross(_v.subVectors(p, d.pos)).add(d.vel);
     const frags = ctx.fragments.shatter(meshes, {
-      cell: this.big ? 2.3 + Math.random() * 0.9 : 0.55 + Math.random() * 0.2,
-      maxPieces: this.big ? 48 : 22, velAt, center: at || d.pos, spread: 2 + Math.min(18, severity * 0.25), t: ctx.time, density: this.big ? 18 : 6,
+      cell: this.big ? (1.5 + Math.random() * 0.8) * Math.sqrt(this.S) : 0.45 + Math.random() * 0.2,
+      maxPieces: this.big ? Math.round(64 * Math.sqrt(this.S)) : 28, minPieces: 10, velAt, center: at || d.pos, spread: 2 + Math.min(18, severity * 0.25), t: ctx.time, density: this.big ? 18 : 6,
     });
     if (!frags.length) return;
     d.shattered = true; d.shatterT = ctx.time; d.group.visible = false; d.asleep = true;
     if (d.partIds.some((id) => id.startsWith('cabin') || id === 'tail' || id === 'nose')) {
       const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(d.q);
-      ctx.fragments.spill(d.pos, axis, this.big ? 8 : 1.5, velAt, ctx.time, this.big ? 34 : 3);
+      ctx.fragments.spill(d.pos, axis, this.big ? 8 * this.S : 1.5, velAt, ctx.time, this.big ? Math.round(34 * this.S) : 3);
     }
+    if (ctx.scars) ctx.scars.burn(d.pos, (this.big ? 10 : 3) * this.S, ctx.time, ctx.env || ctx.world.env);
     if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'shatter', debrisId: d.id });
     ctx.audio && ctx.audio.crunch(Math.min(1.5, severity / 30));
     ctx.fx.shards(d.pos, d.vel, 20, this.shardColors);
@@ -352,17 +373,165 @@ export class Aircraft {
 
   // debris collided with something: deform its meshes and make effects
   onDebrisImpact(d, c, s, vt, ctx) {
-    if (!d.solid && !d.shattered && s > (this.big ? 22 : 15)) { this.shatterDebris(d, ctx, s, c.P); return; }
+    const fus = d.partIds.some((id) => id.startsWith('cabin') || id === 'tail' || id === 'nose' || id === 'center');
+    if (!d.solid && !d.shattered && s > (this.big ? 22 : 15) * (fus ? 1.6 : 1)) { this.shatterDebris(d, ctx, s, c.P); return; }
+    if (ctx.scars && c.surface !== 'water' && (vt > 2 || s > 3)) ctx.scars.mark('d' + d.id + ':' + (c.r.x > 0 ? 1 : 0) + (c.r.z > 0 ? 1 : 0), c.P, d.vel, this._scarWidth(d.partIds[0]) * 0.8, ctx.time, ctx.env || ctx.world.env);
     const pDesign = c.r.clone().add(d.cgDesign);
     const nBody = d.toBodyDir(c.n, new THREE.Vector3());
     const strong = s > 4;
-    const amount = strong ? clamp(s * (this.big ? 0.04 : 0.015), 0.04, this.big ? 1.2 : 0.35) : (this.big ? 0.03 : 0.01);
-    const radius = this.big ? 1 + Math.min(2.5, s * 0.06) : 0.3 + Math.min(0.6, s * 0.02);
+    const S = this.S;
+    const amount = strong ? clamp(s * (this.big ? 0.04 * S : 0.015), 0.04, this.big ? 1.2 * S : 0.35) : (this.big ? 0.03 * S : 0.01);
+    const radius = this.big ? (1 + Math.min(2.5, s * 0.06)) * S : 0.3 + Math.min(0.6, s * 0.02);
     const seed = this.deformSeed++;
     for (const id of d.partIds) this.deformPart(id, pDesign, nBody, amount, radius, seed, strong ? 0.4 : 0.2);
     if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'deformDebris', parts: d.partIds.slice(), point: pDesign.toArray(), dir: nBody.toArray(), amount, radius, seed, soot: strong ? 0.4 : 0.2 });
+    if (strong) {
+      // which part of the debris was hit: the probe point nearest any of its parts' centres
+      let best = d.partIds[0], bd = 1e9;
+      for (const id of d.partIds) { const pd = this.def.parts.find((x) => x.id === id); if (!pd) continue; const dd = pDesign.distanceToSquared(_v.set(...pd.c)); if (dd < bd) { bd = dd; best = id; } }
+      this._crashDetail(best, pDesign, nBody, s, ctx, d.vel, d);
+    }
     if (strong) ctx.fx.impact(c.P, c.n, s, vt, c.surface, d.vel); else ctx.fx.scrape(c.P, vt, c.surface, d.vel);
     if (strong && ctx.audio) ctx.audio.impact(s * 0.6, c.surface);
+  }
+
+  // ---------------------------------------------------------------- crash detail
+  _scarWidth(id) {
+    const S = this.big ? this.S : 0.3;
+    if (!id) return 1.5 * S;
+    if (id.startsWith('cabin') || id === 'center' || id === 'nose' || id === 'tail') return 3.2 * S;
+    if (id.startsWith('eng')) return 2.2 * S;
+    if (id.startsWith('gear')) return 0.6 * S;
+    return 1.2 * S;
+  }
+  // where a part joins its parent (design frame)
+  _breakPoint(id) {
+    const F = this.def.model.fuselage;
+    const sec = F.sections.find((x) => x.part === id);
+    if (sec) {
+      const pd = this.def.parts.find((x) => x.id === id);
+      const parent = pd && pd.parent ? F.sections.find((x) => x.part === pd.parent) : null;
+      const z = parent ? (parent.z0 >= sec.z1 - 0.01 ? sec.z1 : sec.z0) : sec.z0;
+      return new THREE.Vector3(0, 0, z);
+    }
+    const W = this.def.model.wings[0];
+    const side = id.endsWith('R') || id.includes('R') ? 1 : -1;
+    if (id.startsWith('wing') && id.endsWith('O')) {
+      const x = W.split, st = W.stations;
+      const k = clamp((x - st[0][0]) / (st[1][0] - st[0][0]), 0, 1);
+      return new THREE.Vector3(side * x, W.y0 + (x - st[0][0]) * Math.tan(W.dihedral), st[0][1] + (st[1][1] - st[0][1]) * k + (st[0][2] + (st[1][2] - st[0][2]) * k) * 0.4);
+    }
+    if (id.startsWith('wing')) return new THREE.Vector3(side * W.stations[0][0], W.y0, W.stations[0][1] + W.stations[0][2] * 0.4);
+    if (id.startsWith('hstab')) { const H = this.def.model.hstab; return new THREE.Vector3(side * H.stations[0][0], H.y0, H.stations[0][1] + H.stations[0][2] * 0.4); }
+    if (id === 'vfin') { const V = this.def.model.vfin; return new THREE.Vector3(0, V.stations[0][0], V.stations[0][1] + V.stations[0][2] * 0.4); }
+    return null;
+  }
+  // hard hits: tear the skin open, bend wings and tail, shed panels
+  _crashDetail(id, pDesign, dirBody, s, ctx, vel, debris) {
+    if (!this.model.parts[id]) return;
+    const S = this.big ? this.S : 0.3;
+    const thr = this.big ? 7 : 6;
+    if (s > thr) {
+      const r = (0.55 + Math.min(2.4, (s - thr) * 0.09)) * S;
+      this._tear(id, pDesign, r, ctx, vel, debris ? 'debris' : 'ac');
+    }
+    // bending: outer wings fold up/down, tail surfaces and the nose droop
+    if (s > thr * 1.3 && /^(wing.O|hstab.|vfin|nose|wing.I)$/.test(id)) {
+      const bp = this._breakPoint(id);
+      if (!bp) return;
+      const side = id === 'vfin' || id === 'nose' ? 0 : (id.includes('R') ? 1 : -1);
+      let axis, sign;
+      if (id === 'nose') { axis = new THREE.Vector3(1, 0, 0); sign = dirBody.y >= 0 ? -1 : 1; }
+      else if (id === 'vfin') { axis = new THREE.Vector3(0, 0, 1); sign = dirBody.x >= 0 ? -1 : 1; }
+      else { axis = new THREE.Vector3(0, 0, 1); sign = (dirBody.y >= 0 ? 1 : -1) * side; }
+      const k = id.startsWith('wingL') || id.startsWith('wingR') ? (id.endsWith('I') ? 0.35 : 1) : 0.8;
+      const da = sign * Math.min(0.14, (s - thr * 1.3) * 0.009) * k;
+      const b = this.bends[id] || { angle: 0, sweep: 0 };
+      const lim = id === 'nose' ? 0.12 : 0.6;
+      const angle = clamp(b.angle + da, -lim, lim);
+      const sweep = clamp(b.sweep + (Math.random() - 0.5) * 0.05 * k, -0.2, 0.2);
+      if (angle === b.angle) return;
+      this._setBend(id, { angle, sweep, axis: axis.toArray(), pivot: bp.toArray() });
+      if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'bend', part: id, bend: { ...this.bends[id] } });
+      ctx.audio && ctx.audio.tear && Math.random() < 0.3 && ctx.audio.tear();
+    }
+  }
+  _setBend(id, b) {
+    const g = this.model.parts[id] && this.model.parts[id].group;
+    if (!g) return;
+    if (!b) { delete this.bends[id]; g.position.set(0, 0, 0); g.quaternion.identity(); return; }
+    this.bends[id] = b;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...b.axis), b.angle).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.sweep));
+    const p = new THREE.Vector3(...b.pivot);
+    g.quaternion.copy(q);
+    g.position.copy(p).sub(p.clone().applyQuaternion(q));
+    // children that hang off this part (engines on a wing) follow the bend
+    for (const pd of this.def.parts) if (pd.parent === id && /^(eng|wing.O)/.test(pd.id) && !this.bends[pd.id]) {
+      const cg = this.model.parts[pd.id] && this.model.parts[pd.id].group;
+      if (cg && cg.parent === g.parent) { cg.quaternion.copy(g.quaternion); cg.position.copy(g.position); }
+    }
+  }
+  // rip a ragged hole in the skin; the torn panels fly off as fragments
+  _tear(id, pDesign, radius, ctx, vel, where, replaying) {
+    const p = this.model.parts[id];
+    if (!p) return;
+    const now = ctx.time;
+    if (!replaying) {
+      const key = id + where;
+      if (this._tearT[key] !== undefined && now - this._tearT[key] < 0.12) return;
+      this._tearT[key] = now;
+    }
+    const seed = replaying ? replaying.seed : this.deformSeed++;
+    const root = this._partRoot(id);
+    const only = new Map();
+    let total = 0;
+    for (const m of p.meshes) {
+      if (m.userData.noShatter || !m.geometry.index) continue;
+      const isWing = !m.userData.tear;
+      const tris = tearMesh(m, root, pDesign, isWing ? radius * 0.55 : radius, seed);
+      if (tris && tris.length) { only.set(m, tris); total += tris.length; }
+    }
+    if (!total) return;
+    if (!replaying && ctx.fragments) {
+      const wv = vel ? vel.clone() : new THREE.Vector3();
+      const centre = new THREE.Vector3();
+      const anyMesh = only.keys().next().value;
+      anyMesh.updateWorldMatrix(true, false);
+      root.updateWorldMatrix(true, false);
+      centre.copy(pDesign).applyMatrix4(root.matrixWorld);
+      ctx.fragments.shatter([...only.keys()], {
+        only, cell: Math.max(0.35, radius * 0.55), maxPieces: this.big ? 14 : 6, minPieces: 2,
+        velAt: (q, out) => out.copy(wv).multiplyScalar(0.85), center: centre, spread: 3 + radius * 2, t: now, density: this.big ? 12 : 5,
+      });
+      ctx.fx && ctx.fx.shards(centre, wv, Math.round(6 + radius * 4), this.shardColors);
+      if (ctx.replay) ctx.replay.event({ t: now, type: 'fx', kind: 'shards', pos: centre.toArray(), n: Math.round(6 + radius * 4), colors: this.shardColors, vel: wv.toArray() });
+    }
+    for (const [m, tris] of only) collapseTris(m, tris);
+    if (!replaying && ctx.replay) ctx.replay.event({ t: now, type: 'tear', part: id, point: pDesign.toArray(), radius, seed });
+  }
+  // detached gear legs drop their wheels, which then roll on their own
+  _releaseWheels(partIds, d, ctx) {
+    if (!ctx.fragments) return;
+    for (const g of this.model.gears) {
+      if (!partIds.includes(g.def.part) || g._released) continue;
+      if (!g.root.visible) continue; // retracted
+      g._released = true;
+      for (const w of g.wheels) {
+        if (!w.visible) continue;
+        w.updateWorldMatrix(true, false);
+        const pos = new THREE.Vector3(), q = new THREE.Quaternion();
+        w.matrixWorld.decompose(pos, q, new THREE.Vector3());
+        const obj = w.clone();
+        obj.position.set(0, 0, 0); obj.rotation.set(0, 0, 0); obj.scale.set(1, 1, 1);
+        const holder = new THREE.Group();
+        holder.add(obj);
+        const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+        const v = d.vel.clone().add(_v.set((Math.random() - 0.5) * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 4));
+        ctx.fragments.wheel(holder, g.def.r, pos, q, v, axis, ctx.time);
+        w.visible = false;
+        if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'hide', obj: w });
+      }
+    }
   }
 
   dispose() {

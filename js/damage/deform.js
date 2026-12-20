@@ -25,6 +25,7 @@ export function deformMesh(mesh, rootObj, pointRoot, dirRoot, amount, radius, se
   _p.copy(pointRoot).applyMatrix4(_inv);
   _q.setFromRotationMatrix(_inv);
   _d.copy(dirRoot).applyQuaternion(_q).normalize();
+  if (!isFinite(amount) || !isFinite(radius) || !isFinite(_p.x + _p.y + _p.z) || !isFinite(_d.x + _d.y + _d.z)) return false;
   const r2 = radius * radius;
   const maxStrain = opts.maxStrain || radius * 0.6;
   const arr = pos.array;
@@ -73,7 +74,44 @@ export function finishDeform(mesh) {
   mesh.geometry.computeBoundingSphere();
 }
 
+// Tear a ragged hole in a mesh: triangles near the point are collapsed so the
+// cabin liner / structure behind shows through. Returns the triangle ids that
+// were torn (so the caller can turn them into flying skin panels).
+export function tearMesh(mesh, rootObj, pointRoot, radius, seed) {
+  const geo = mesh.geometry;
+  if (!geo.index || !mesh.userData.orig) return null;
+  if (!mesh.userData.origIndex) mesh.userData.origIndex = geo.index.array.slice();
+  mesh.updateWorldMatrix(true, false);
+  rootObj.updateWorldMatrix(true, false);
+  _inv.copy(mesh.matrixWorld).invert().multiply(rootObj.matrixWorld);
+  _p.copy(pointRoot).applyMatrix4(_inv);
+  if (!isFinite(_p.x + _p.y + _p.z) || !isFinite(radius)) return null;
+  const ix = geo.index.array, P = geo.attributes.position.array;
+  const torn = [];
+  const r2 = radius * radius * 1.3;
+  for (let t = 0; t < ix.length; t += 3) {
+    const a = ix[t], b = ix[t + 1], c = ix[t + 2];
+    if (a === b && b === c) continue;
+    const cx = (P[a * 3] + P[b * 3] + P[c * 3]) / 3, cy = (P[a * 3 + 1] + P[b * 3 + 1] + P[c * 3 + 1]) / 3, cz = (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3;
+    const dx = cx - _p.x, dy = cy - _p.y, dz = cz - _p.z;
+    const dd = dx * dx + dy * dy + dz * dz;
+    if (dd > r2) continue;
+    // ragged edge: per-triangle random reach, plus jagged lobes around the hole
+    const ang = Math.atan2(dy, dx) * 3 + Math.atan2(dz, dx) * 2;
+    const reach = radius * (0.45 + 0.55 * hash(t / 3, seed) + 0.18 * Math.sin(ang + seed));
+    if (dd > reach * reach) continue;
+    torn.push(t / 3);
+  }
+  return torn;
+}
+export function collapseTris(mesh, tris) {
+  const ix = mesh.geometry.index.array;
+  for (const t of tris) { const a = ix[t * 3]; ix[t * 3 + 1] = a; ix[t * 3 + 2] = a; }
+  mesh.geometry.index.needsUpdate = true;
+}
+
 export function resetMesh(mesh) {
+  if (mesh.userData.origIndex) { mesh.geometry.index.array.set(mesh.userData.origIndex); mesh.geometry.index.needsUpdate = true; }
   const o = mesh.userData.orig;
   if (!o) return;
   mesh.geometry.attributes.position.array.set(o);

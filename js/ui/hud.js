@@ -250,7 +250,8 @@ export class HUD {
     const y0 = H - (s.touch ? 260 : 18);
     // engines
     const ne = fm.engines.length;
-    const ph = 22 + ne * 30 + 92;
+    const rh = ne > 2 ? 22 : 30;
+    const ph = 22 + ne * rh + 92;
     const y = y0 - ph;
     g.fillStyle = C.panel;
     g.beginPath(); g.roundRect ? g.roundRect(x, y, w, ph, 10) : g.rect(x, y, w, ph); g.fill();
@@ -258,8 +259,8 @@ export class HUD {
     g.fillStyle = C.dim;
     g.fillText('THROTTLE ' + Math.round(fm.ctl.throttle * 100) + '%', x + 10, y + 13);
     fm.engines.forEach((e, i) => {
-      const yy = y + 26 + i * 30;
-      const lbl = ne > 1 ? (i === 0 ? 'ENG 1' : 'ENG 2') : 'ENG';
+      const yy = y + 26 + i * rh;
+      const lbl = ne > 1 ? 'ENG ' + (i + 1) : 'ENG';
       const bad = !e.alive || e.failed;
       g.fillStyle = e.fire ? C.red : bad ? C.amber : C.ink;
       g.font = `700 11px ${this.font}`;
@@ -269,10 +270,10 @@ export class HUD {
       g.fillStyle = e.fire ? C.red : bad ? C.amber : C.ok;
       g.fillRect(bx, yy + 2, bw * clamp(e.n1, 0, 1), 12);
       g.fillStyle = C.ink; g.font = `600 10px ${this.mono}`; g.textAlign = 'right';
-      g.fillText(!e.alive ? 'LOST' : e.fire ? 'FIRE' : (e.type === 'prop' ? 'RPM ' : 'N1 ') + Math.round(e.n1 * 100), x + w - 10, yy + 22);
+      g.fillText(!e.alive ? 'LOST' : e.fire ? 'FIRE' : (e.type === 'prop' ? 'RPM ' : 'N1 ') + Math.round(e.n1 * 100), x + w - 10, ne > 2 ? yy + 8 : yy + 22);
       g.textAlign = 'left';
     });
-    let yy = y + 26 + ne * 30 + 4;
+    let yy = y + 26 + ne * rh + 4;
     const row = (k, v, col = C.ink) => {
       g.font = `600 11px ${this.font}`; g.fillStyle = C.dim; g.textAlign = 'left'; g.fillText(k, x + 10, yy);
       g.font = `700 12px ${this.mono}`; g.fillStyle = col; g.textAlign = 'right'; g.fillText(v, x + w - 10, yy);
@@ -283,7 +284,7 @@ export class HUD {
     row('FLAPS', fm.def.flaps.labels[fm.ctl.flapIndex] + (fm.mal.flapJam ? ' JAM' : ''), fm.mal.flapJam ? C.amber : C.ink);
     row('SPOILERS', fm.act.spoiler > 0.05 ? (fm.ctl.spoiler > 0 ? 'EXT' : 'GND') : 'RET', fm.act.spoiler > 0.05 ? C.amber : C.ink);
     row('BRAKES', fm.ctl.parkBrake ? 'PARK' : fm.ctl.brake > 0 ? 'ON' : 'OFF', fm.ctl.parkBrake || fm.ctl.brake ? C.amber : C.ink);
-    row('FUEL', fm.def.id === 'mj200' ? (fm.fuel / 1000).toFixed(1) + ' t' : Math.round(fm.fuel) + ' kg', fm.fuel < fm.def.maxFuel * 0.08 ? C.amber : C.ink);
+    row('FUEL', fm.def.maxFuel > 2000 ? (fm.fuel / 1000).toFixed(1) + ' t' : Math.round(fm.fuel) + ' kg', fm.fuel < fm.def.maxFuel * 0.08 ? C.amber : C.ink);
     void rows;
     // right side: load factor, AoA, mode
     if (!compact) {
@@ -317,9 +318,12 @@ export class HUD {
     g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h + 22, 10) : g.rect(x, y, w, h + 22); g.fill();
     this._label(x + w / 2, y + 12, 'STRUCTURE', C.dim, 11);
     // top-view: x right -> screen x, z forward -> screen up
-    const big = fm.def.id === 'mj200';
-    const sc = (big ? 3.4 : 12) * (compact ? 0.73 : 1);
-    const ox = x + w / 2, oy = y + 22 + h / 2;
+    const big = !!fm.def.big;
+    const M = fm.def.model;
+    const len = M.fuselage.stations[M.fuselage.stations.length - 1][0] - M.fuselage.stations[0][0];
+    const W0 = M.wings[0], spanR = W0.stations[W0.stations.length - 1][0];
+    const sc = big ? Math.min((w - 16) / (spanR * 2), (h - 6) / len) : 12 * (compact ? 0.73 : 1);
+    const ox = x + w / 2, oy = y + 22 + h / 2 - (big ? (M.fuselage.stations[0][0] + len / 2) * sc : 0);
     const col = (p) => {
       if (!p.attached) return 'rgba(255,77,77,0.25)';
       const f = clamp(p.health / p.maxHealth, 0, 1);
@@ -337,17 +341,32 @@ export class HUD {
     };
     const fus = (z0, z1, r) => [[-r, z0], [r, z0], [r, z1], [-r, z1]];
     if (big) {
-      draw('nose', [[0, -19.6], [1.6, -16], [1.9, -13], [-1.9, -13], [-1.6, -16]]);
-      draw('cabinF', fus(-13, -2, 1.9)); draw('center', fus(-2, 6.5, 1.9)); draw('cabinA', fus(6.5, 12.5, 1.8));
-      draw('tail', [[-1.6, 12.5], [1.6, 12.5], [0.4, 20.9], [-0.4, 20.9]]);
+      // drawn from the aircraft's own geometry so every type gets an accurate diagram
+      const F = M.fuselage;
+      const rAt = (z) => { const st = F.stations; for (let i = 1; i < st.length; i++) if (z <= st[i][0]) { const k = (z - st[i - 1][0]) / Math.max(1e-6, st[i][0] - st[i - 1][0]); return st[i - 1][2] + (st[i][2] - st[i - 1][2]) * k; } return 0; };
+      for (const sec of F.sections) {
+        const pts = [];
+        for (let k = 0; k <= 6; k++) { const z = sec.z0 + (sec.z1 - sec.z0) * k / 6; pts.push([rAt(z), z]); }
+        for (let k = 6; k >= 0; k--) { const z = sec.z0 + (sec.z1 - sec.z0) * k / 6; pts.push([-rAt(z), z]); }
+        draw(sec.part, pts);
+      }
+      const ws = W0.stations, split = W0.split;
+      const at = (st, x) => { for (let i = 1; i < st.length; i++) if (x <= st[i][0] + 1e-6) { const k = (x - st[i - 1][0]) / (st[i][0] - st[i - 1][0]); return [st[i - 1][1] + (st[i][1] - st[i - 1][1]) * k, st[i - 1][2] + (st[i][2] - st[i - 1][2]) * k]; } const l = st[st.length - 1]; return [l[1], l[2]]; };
+      const panel = (st, x0, x1, sx) => { const a = at(st, x0), b = at(st, x1); return [[sx * x0, a[0]], [sx * x1, b[0]], [sx * x1, b[0] + b[1]], [sx * x0, a[0] + a[1]]]; };
       for (const s2 of [1, -1]) {
         const S = s2 > 0 ? 'R' : 'L';
-        draw('wing' + S + 'I', [[s2 * 1.9, -3.5], [s2 * 7.4, -1.0], [s2 * 7.4, 3.4], [s2 * 1.9, 3.4]]);
-        draw('wing' + S + 'O', [[s2 * 7.4, -1.0], [s2 * 17, 4.0], [s2 * 17, 5.6], [s2 * 7.4, 3.4]]);
-        draw('hstab' + S, [[s2 * 0.5, 15], [s2 * 6.3, 18], [s2 * 6.3, 19.4], [s2 * 0.5, 18.7]]);
-        draw('eng' + S, [[s2 * 4.9, -6], [s2 * 6.9, -6], [s2 * 6.9, -1.6], [s2 * 4.9, -1.6]]);
+        draw('wing' + S + 'I', panel(ws, ws[0][0], split, s2));
+        draw('wing' + S + 'O', panel(ws, split, ws[ws.length - 1][0], s2));
+        const H = M.hstab;
+        draw('hstab' + S, panel(H.stations, H.stations[0][0], H.stations[H.stations.length - 1][0], s2));
       }
-      draw('vfin', [[-0.25, 13.5], [0.25, 13.5], [0.25, 20.8], [-0.25, 20.8]]);
+      for (const E of M.engines) {
+        const r = E.nacelle ? E.nacelle.r : E.r, L = E.nacelle ? E.nacelle.len : E.len;
+        const z0 = E.nacelle ? E.pos[2] - 0.2 : E.pos[2] - L * 0.45;
+        draw(E.part, [[E.pos[0] - r, z0], [E.pos[0] + r, z0], [E.pos[0] + r * 0.8, z0 + L], [E.pos[0] - r * 0.8, z0 + L]]);
+      }
+      const V = M.vfin.stations;
+      draw('vfin', [[-0.4, V[0][1]], [0.4, V[0][1]], [0.4, V[0][1] + V[0][2]], [-0.4, V[0][1] + V[0][2]]]);
     } else {
       draw('nose', [[0, -4.05], [0.55, -3], [0.58, -1.4], [-0.58, -1.4], [-0.55, -3]]);
       draw('center', fus(-1.4, 1.2, 0.6)); draw('tail', [[-0.5, 1.2], [0.5, 1.2], [0.1, 4.9], [-0.1, 4.9]]);
@@ -418,7 +437,7 @@ export class HUD {
     g.font = 'bold 22px monospace'; g.textAlign = 'left';
     fm.engines.forEach((e, i) => {
       g.fillStyle = !e.alive ? '#ff4d4d' : e.fire ? '#ff4d4d' : e.failed ? '#ffb020' : '#3ddc97';
-      g.fillText((fm.engines.length > 1 ? 'ENG' + (i + 1) : 'ENG') + ' ' + (e.alive ? Math.round(e.n1 * 100) : '--') + (e.fire ? ' FIRE' : e.failed ? ' FAIL' : ''), 3 * q + 20, 40 + i * 34);
+      g.fillText((fm.engines.length > 1 ? 'ENG' + (i + 1) : 'ENG') + ' ' + (e.alive ? Math.round(e.n1 * 100) : '--') + (e.fire ? ' FIRE' : e.failed ? ' FAIL' : ''), 3 * q + 20, 40 + i * (fm.engines.length > 2 ? 22 : 34));
     });
     g.fillStyle = '#e8f0ff';
     g.fillText('FLAP ' + fm.def.flaps.labels[fm.ctl.flapIndex], 3 * q + 20, 130);

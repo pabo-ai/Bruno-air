@@ -104,10 +104,14 @@ export class Replay {
       if (e.t <= this._appliedUntil || e.t > t) continue;
       if (e.type === 'deform') ac.deformPart(e.part, new THREE.Vector3(...e.point), new THREE.Vector3(...e.dir), e.amount, e.radius, e.seed, e.soot);
       else if (e.type === 'deformDebris') for (const id of e.parts) ac.deformPart(id, new THREE.Vector3(...e.point), new THREE.Vector3(...e.dir), e.amount, e.radius, e.seed, e.soot);
+      else if (e.type === 'tear') ac._tear(e.part, new THREE.Vector3(...e.point), e.radius, { time: e.t }, null, 'r', { seed: e.seed });
+      else if (e.type === 'bend') ac._setBend(e.part, e.bend);
       else if (e.type === 'building') world.destroyBuildingById(e.id, true);
       else if (e.type === 'tree') world.destroyTree(e.ref, null, null, true);
     }
     ac.flushDeform();
+    // objects removed during the crash (wheels that came off)
+    for (const e of this.events) if (e.type === 'hide') e.obj.visible = t < e.t;
     // particle bursts when playing forwards
     if (fx && t > this._fxUntil && t - this._fxUntil < 0.5) {
       for (const e of this.events) {
@@ -125,6 +129,8 @@ export class Replay {
     this._appliedUntil = t;
     return { a, b, k, tel: a.tel };
   }
+
+  restoreHidden() { for (const e of this.events) if (e.type === 'hide') e.obj.visible = false; }
 
   // time of the first damage event (useful for jumping to the crash)
   firstImpact() {

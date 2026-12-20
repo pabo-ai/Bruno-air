@@ -29,7 +29,7 @@ export const SURFACE_PROPS = {
 
 export function defaultMalfunctions() {
   return {
-    engFail: [false, false], engFire: [false, false], hydraulics: false, gearJam: false,
+    engFail: [false, false, false, false], engFire: [false, false, false, false], hydraulics: false, gearJam: false,
     flapJam: false, elevatorJam: false, rudderHardover: false, fuelLeak: false, icing: false,
     electrical: false,
   };
@@ -701,24 +701,33 @@ export class FlightModel extends RigidBody {
     this._applyDamageEffects(part);
     if (part.health <= 0) {
       if (part.parent === null) {
-        if (!this.destroyed) {
-          this.destroyed = true;
-          this.events.push({ type: 'hullLoss', pos: this.pos.clone() });
-          for (const e of this.engines) e.failed = true;
-          // catastrophic: shed the weakest major sections
-          const violent = s > 40;
-          for (const cid of [...part.children]) {
-            const ch = this.parts[cid];
-            if (ch.attached && (violent || ch.health < ch.maxHealth * 0.6 || Math.random() < 0.5)) this.detach(cid, 'breakup');
-          }
-        }
+        if (!this.destroyed) this._hullLoss(s);
         part.health = 0;
       } else this.detach(id, 'damage');
     }
   }
+  // the airframe fails: engines out, lift spoiled, the fuselage breaks into sections
+  _hullLoss(s) {
+    if (this._hullLost) return;
+    this._hullLost = true;
+    this.destroyed = true;
+    this.events.push({ type: 'hullLoss', pos: this.pos.clone() });
+    for (const e of this.engines) e.failed = true;
+    for (const sf of this.surfaces) sf.eff = Math.min(sf.eff ?? 1, 0.55);
+    const violent = s > 34;
+    const root = Object.values(this.parts).find((p) => p.parent === null);
+    for (const cid of [...root.children]) {
+      const ch = this.parts[cid];
+      if (ch.attached && (violent || ch.health < ch.maxHealth * 0.6 || Math.random() < 0.5)) this.detach(cid, 'breakup');
+    }
+    // fuselage sections further back crack apart too
+    if (s > 26) for (const p of Object.values(this.parts)) {
+      if (p.attached && /^(cabin|tail)/.test(p.id) && Math.random() < 0.6) this.detach(p.id, 'breakup');
+    }
+  }
   _applyDamageEffects(part) {
     const f = clamp(part.health / part.maxHealth, 0, 1);
-    for (const s of this.surfaces) if (s.part === part.id) s.eff = 0.35 + 0.65 * f;
+    for (const s of this.surfaces) if (s.part === part.id) s.eff = Math.min(this._hullLost ? 0.55 : this.destroyed ? 0.7 : 1, 0.35 + 0.65 * f);
     for (let i = 0; i < this.engines.length; i++) {
       const e = this.engines[i];
       if (e.part !== part.id) continue;
@@ -775,8 +784,12 @@ export class FlightModel extends RigidBody {
       type: 'detach', part: id, parts: ids, reason, mass: m + fuelLost, severity: this._lastImpactSeverity || 0,
       cgDesign: cg.clone().add(this.cgOffset), pos: this.toWorldPoint(cg, new V3()), vel, w: wWorld, fuel: fuelLost,
     });
-    if (ids.includes('nose') || ids.includes('cabinF')) this.destroyed = true;
     this.recomputeMass();
+    if ((ids.includes('nose') || ids.includes('cabinF')) && !this.destroyed) {
+      this.destroyed = true;
+      for (const sf of this.surfaces) sf.eff = Math.min(sf.eff ?? 1, 0.7);
+      if ((this._lastImpactSeverity || 0) > 22) this._hullLoss(this._lastImpactSeverity);
+    }
   }
 
   // ---------------------------------------------------------------- misc
