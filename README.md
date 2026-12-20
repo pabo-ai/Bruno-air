@@ -9,10 +9,12 @@ Symulator lotów i katastrof 3D działający w przeglądarce: fizyka lotu, uszko
 - **Meridian MJ-350**: dalekodystansowy szerokokadłubowiec (230 t)
 - **Meridian MJ-900 Atlas**: dwupokładowy, czterosilnikowy olbrzym (420 t, 80 m rozpiętości)
 - **Corvid CT-72**: regionalny turbośmigłowiec z usterzeniem T (20 t)
+- **Vireo VX-7**: prywatny odrzutowiec z silnikami z tyłu (16 t, 9 miejsc)
+- **Corvid CT-10**: jednosilnikowy turbośmigłowiec (4,7 t, 8 miejsc)
 - **Kestrel K-1**: lekki samolot szkolny
 
 ## Katastrofy
-Poszycie rozrywa się w miejscach uderzeń i odpada płatami, pod spodem widać wręgi i wnętrze kabiny. Skrzydła i ogon wyginają się przed oderwaniem, kadłub pęka na puste w środku sekcje, a koła z oderwanego podwozia toczą się dalej same. Na ziemi zostają bruzdy i ślady spalenizny. Wszystko da się obejrzeć w powtórce.
+Poszycie rozrywa się w miejscach uderzeń i odpada płatami, pod spodem widać wręgi i wnętrze kabiny. Skrzydła i ogon wyginają się przed oderwaniem, kadłub pęka na puste w środku sekcje, a koła z oderwanego podwozia toczą się dalej same. Na ziemi zostają bruzdy i ślady spalenizny. Wszystko da się obejrzeć w powtórce. Przycisk **Snap wings** (klawisz N) odrywa skrzydła w locie. Licznik u góry pokazuje, ile osób jest na pokładzie, a po katastrofie: ilu przeżyło.
 
 ## Jako aplikacja na iPadzie / iPhonie
 1. Otwórz adres gry w Safari.

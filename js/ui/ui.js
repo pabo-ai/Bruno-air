@@ -31,6 +31,7 @@ export class UI {
     $('#bReplay').onclick = () => G.toggleReplay();
     $('#bPause').onclick = () => G.togglePause();
     $('#bReset').onclick = () => G.respawn();
+    $('#bSnap').onclick = () => G.snapWings();
     $('#bFull').onclick = () => this.fullscreen();
     $('#bSound').onclick = () => G.toggleSound();
     this.setSound(G.settings.sound);
@@ -62,6 +63,16 @@ export class UI {
   toggleMenu() { if (this.menu.hidden) this.openMenu(); else this.closeMenu(); }
 
   setSound(on) { $('#bSound').classList.toggle('off', !on); }
+  // people on board / survivors counter in the top bar
+  setPax(alive, total, crashed) {
+    const el = $('#pax');
+    if (!el) return;
+    $('#paxN').textContent = crashed ? `${alive} / ${total}` : String(total);
+    $('#paxL').textContent = crashed ? 'survivors' : 'on board';
+    el.classList.toggle('crash', crashed);
+    el.classList.toggle('bad', crashed && alive < total * 0.5);
+    el.classList.toggle('ok', crashed && alive === total);
+  }
   setEmergencyLive(on) { $('#bSOS').classList.toggle('live', on); }
   setCameraLabel(m) { $('#bCamLabel').textContent = CAMERA_LABELS[m] || m; }
   setPaused(p) { $('#bPause').classList.toggle('on', p); $('#bPause').querySelector('span').textContent = p ? 'Paused' : 'Pause'; }
@@ -149,7 +160,7 @@ export class UI {
         ['T', 'Toggle fly-by-wire assist'], ['[ / ]', 'Pitch trim (direct mode)'], ['X', 'Fire extinguisher'], ['C', 'Cycle camera'], ['O', 'Orbit / inspect camera'],
         ['Mouse drag / wheel', 'Look around / zoom'], ['M', 'Mouse yoke'], ['P', 'Pause'], ['R', 'Replay'], ['Backspace', 'Reset flight'],
         ['1 – 6', 'Simulation speed 0.1× – 4×'], ['H', 'Hide HUD'], ['Esc', 'Sandbox menu'],
-        ['K', 'Call emergency services'], ['J', 'Evacuate (deploy slides)'], ['U', 'Sound on / off'],
+        ['N', 'Snap the wings off'], ['K', 'Call emergency services'], ['J', 'Evacuate (deploy slides)'], ['U', 'Sound on / off'],
         ['Replay: Space', 'Play / pause'], ['Replay: ← / →', 'Scrub 2 s'], ['Replay: ↑ / ↓', 'Playback speed'],
       ];
       h += '<h3>Keyboard and mouse</h3><table class="keys">' + rows.map(([k, v]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(v)}</td></tr>`).join('') + '</table>';

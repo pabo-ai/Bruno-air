@@ -55,7 +55,8 @@ export function deformMesh(mesh, rootObj, pointRoot, dirRoot, amount, radius, se
     arr[i * 3] = nx; arr[i * 3 + 1] = ny; arr[i * 3 + 2] = nz;
     if (col) {
       const dark = 1 - (opts.soot || 0.35) * fall;
-      col.array[i * 3] *= dark; col.array[i * 3 + 1] *= dark; col.array[i * 3 + 2] *= dark;
+      const cs = col.itemSize;
+      col.array[i * cs] *= dark; col.array[i * cs + 1] *= dark; col.array[i * cs + 2] *= dark;
     }
     touched++;
   }
@@ -103,6 +104,35 @@ export function tearMesh(mesh, rootObj, pointRoot, radius, seed) {
     torn.push(t / 3);
   }
   return torn;
+}
+// Shred the rim of a tear: skin around the hole is bent in and out into
+// ragged petals and spikes (deterministic, so replays rebuild it exactly).
+export function shredEdges(mesh, rootObj, pointRoot, radius, seed) {
+  const geo = mesh.geometry, P = geo.attributes.position, N = geo.attributes.normal;
+  if (!N || !mesh.userData.orig) return false;
+  mesh.updateWorldMatrix(true, false);
+  rootObj.updateWorldMatrix(true, false);
+  _inv.copy(mesh.matrixWorld).invert().multiply(rootObj.matrixWorld);
+  _p.copy(pointRoot).applyMatrix4(_inv);
+  if (!isFinite(_p.x + _p.y + _p.z) || !isFinite(radius)) return false;
+  const a = P.array, n = N.array, r0 = radius * 0.4, r1 = radius * 1.55;
+  let touched = 0;
+  for (let i = 0; i < P.count; i++) {
+    const dx = a[i * 3] - _p.x, dy = a[i * 3 + 1] - _p.y, dz = a[i * 3 + 2] - _p.z;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d > r1 || d < r0 * 0.5) continue;
+    const f = 1 - Math.max(0, d - r0) / (r1 - r0);
+    const h1 = hash(i, seed + 31), h2 = hash(i, seed + 57), h3 = hash(i, seed + 83);
+    // petals mostly fold inward, some spike outward; plus sideways tearing
+    const out = (h1 - 0.62) * 0.75 * radius * f;
+    const tw = 0.22 * radius * f;
+    a[i * 3] += n[i * 3] * out + (h2 - 0.5) * tw;
+    a[i * 3 + 1] += n[i * 3 + 1] * out + (h3 - 0.5) * tw;
+    a[i * 3 + 2] += n[i * 3 + 2] * out + (h2 - h3) * tw;
+    touched++;
+  }
+  if (touched) { P.needsUpdate = true; mesh.userData.dirtyNormals = true; }
+  return touched > 0;
 }
 export function collapseTris(mesh, tris) {
   const ix = mesh.geometry.index.array;

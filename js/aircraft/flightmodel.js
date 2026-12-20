@@ -727,7 +727,7 @@ export class FlightModel extends RigidBody {
   }
   _applyDamageEffects(part) {
     const f = clamp(part.health / part.maxHealth, 0, 1);
-    for (const s of this.surfaces) if (s.part === part.id) s.eff = Math.min(this._hullLost ? 0.55 : this.destroyed ? 0.7 : 1, 0.35 + 0.65 * f);
+    for (const s of this.surfaces) if (s.part === part.id) s.eff = Math.min(this._hullLost ? 0.55 : this.destroyed ? 0.3 : 1, 0.35 + 0.65 * f);
     for (let i = 0; i < this.engines.length; i++) {
       const e = this.engines[i];
       if (e.part !== part.id) continue;
@@ -787,7 +787,7 @@ export class FlightModel extends RigidBody {
     this.recomputeMass();
     if ((ids.includes('nose') || ids.includes('cabinF')) && !this.destroyed) {
       this.destroyed = true;
-      for (const sf of this.surfaces) sf.eff = Math.min(sf.eff ?? 1, 0.7);
+      for (const sf of this.surfaces) sf.eff = Math.min(sf.eff ?? 1, 0.3); // an open, broken fuselage cannot fly on
       if ((this._lastImpactSeverity || 0) > 22) this._hullLoss(this._lastImpactSeverity);
     }
   }

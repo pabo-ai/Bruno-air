@@ -1,6 +1,6 @@
 // Offline cache: the whole game is precached on first visit, so it starts
 // without a connection afterwards. Bump VERSION when files change.
-const VERSION = 'bruno-air-v4';
+const VERSION = 'bruno-air-v5';
 const FILES = [
 "./",
 "index.html",
@@ -30,6 +30,7 @@ const FILES = [
 "js/fx/scars.js",
 "js/fx/particles.js",
 "js/sim/scenarios.js",
+"js/sim/occupants.js",
 "js/damage/deform.js",
 "js/replay/replay.js",
 "js/camera/cameras.js",

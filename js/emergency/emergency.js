@@ -278,7 +278,9 @@ export class Emergency {
     }
     if (!exits.length) return false;
     for (const e of exits) if (!e.noSlide) this._slide(e);
-    const n = big ? Math.min(Math.round(90 * Math.min(1.6, ac.S || 1)), this.crowd.max - this.crowd.list.length - 30) : 2;
+    // everyone who survived walks off (limited only by how many figures the crowd can draw)
+    const alive = ac.occupants ? ac.occupants.alive : (big ? 90 : 2);
+    const n = Math.max(0, Math.min(alive, this.crowd.max - this.crowd.list.length - (big ? 30 : 0)));
     for (let i = 0; i < n; i++) {
       const e = exits[i % exits.length];
       const delay = 2.6 + Math.floor(i / exits.length) * (big ? 1.1 : 1.5) + Math.random() * 0.3;

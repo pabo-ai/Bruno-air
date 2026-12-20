@@ -161,6 +161,7 @@ class Game {
     this.ui.showReplay(false);
     this.simTime = 0;
     this.acc = 0;
+    this._paxShown = undefined; this._evacT = 0;
     this.airTime = 0;
     this.calloutsDone.clear();
     this.triggers = [];
@@ -361,6 +362,42 @@ class Game {
     this.ui.setPaused(this.paused);
     if (this.paused && this.rig.mode === 'chase') this.ui.toast('Paused. Drag to look around, press O to orbit and inspect.', 'info', 2500);
   }
+  // Sandbox button: both wings break off at the root, fold up and fly away
+  snapWings() {
+    if (this.replayMode || !this.ac || this.loadingWorld) return;
+    const ac = this.ac, fm = ac.fm;
+    const roots = Object.values(fm.parts).filter((p) => p.attached && /^wing[LR]I$/.test(p.id));
+    const list = roots.length ? roots : Object.values(fm.parts).filter((p) => p.attached && /^wing[LR]O$/.test(p.id));
+    if (!list.length) { this.ui.toast('No wings left to snap', 'warn'); return; }
+    if (this.paused) { this.paused = false; this.ui.setPaused(false); }
+    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, scars: this.scars, env: this.env, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(fm.q);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(fm.q);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(fm.q);
+    const speed = fm.vel.length();
+    fm._lastImpactSeverity = 0; // break cleanly, the pieces stay whole
+    for (const p of list) {
+      const side = p.id.includes('R') ? 1 : -1;
+      // tear the skin at the wing root before it goes
+      const bp = ac._breakPoint(p.id);
+      if (bp) ac._tear(p.id, bp, (ac.big ? 1.4 : 0.35) * ac.S, ctx, fm.vel, 'snap');
+      const n = fm.events.length;
+      fm.detach(p.id, 'snap');
+      const ev = fm.events.slice(n).find((e) => e.type === 'detach');
+      if (ev) {
+        // airborne wings keep their lift for a moment: they fold upward, roll outward and fall behind
+        const k = Math.min(1, 0.25 + speed / 120);
+        ev.vel.addScaledVector(up, (4 + 10 * k) * (fm.tel.onGround ? 0.4 : 1)).addScaledVector(right, side * (3 + 5 * k)).addScaledVector(fwd, -2 * k);
+        ev.w.addScaledVector(fwd, side * (1.2 + 2.5 * k)).addScaledVector(up, side * 0.6 * k);
+      }
+    }
+    for (const sf of fm.surfaces) if (!fm.parts[sf.part] || !fm.parts[sf.part].attached) sf.eff = 0;
+    this.audio.crunch && this.audio.crunch(1.2);
+    this.audio.tear && this.audio.tear();
+    this.rig.shake && this.rig.shake(1.4);
+    this.ui.toast('Wings snapped off!', 'bad', 2200);
+  }
+
   toggleReplay() {
     if (!this.replayMode) {
       if (this.replay.frames.length < 10) { this.ui.toast('Nothing recorded yet'); return; }
@@ -432,6 +469,7 @@ class Game {
         case 'h': this.hud.visible = !this.hud.visible; break;
         case 'k': this.emergencyAction('all'); break;
         case 'j': this.emergencyAction('evacuate'); break;
+        case 'n': this.snapWings(); break;
         case 'u': this.toggleSound(); break;
         case 'Backspace': this.respawn(); break;
         case 'Escape': this.ui.toggleMenu(); break;
@@ -443,7 +481,7 @@ class Game {
     });
     I.on('action', (a) => {
       const fm = this.ac.fm;
-      const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r' };
+      const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r', snapWings: 'n' };
       if (map[a]) I.emit('key', map[a]);
     });
   }
@@ -466,6 +504,24 @@ class Game {
     };
   }
 
+  simSpeedFactor() { return this.paused ? 0 : (this.simSpeed || 1); }
+  // survivors: fire / water exposure while people are still aboard, and the top-bar counter
+  _occupants(dt) {
+    const ac = this.ac, O = ac.occupants;
+    const E = this.emergency;
+    const burning = ac.wreckFires || ac.fm.engines.some((e) => e.fire) && ac.fm.destroyed;
+    if (E._evacuated && !this._evacT) this._evacT = this.simTime;
+    if (!E._evacuated) this._evacT = 0;
+    const evacuated = !!this._evacT && this.simTime - this._evacT > 30;
+    O.step(dt, { burning, inWater: ac._inWater(), evacuated });
+    this._paxClock = (this._paxClock || 0) + dt;
+    if (this._paxClock > 0.25 || this._paxShown === undefined) {
+      this._paxClock = 0;
+      const a = O.alive;
+      const key = a + '/' + O.total + (O.crashed ? 'c' : '');
+      if (key !== this._paxShown) { this._paxShown = key; this.ui.setPax(a, O.total, O.crashed); }
+    }
+  }
   _warnings(dt) {
     const fm = this.ac.fm, t = fm.tel, W = [];
     const big = this.ac.big;
@@ -569,6 +625,7 @@ class Game {
       this.fragments.record(this.simTime);
       this.emergency.record(this.simTime);
       this.ac.flushDeform();
+      this._occupants(dt);
     }
     this.ac.sync(); this.ac.captureVisual();
     for (const d of this.debris.list) d.sync();
@@ -608,6 +665,7 @@ class Game {
       ac.sync();
       ac.captureVisual();
       this._warnings(dtReal);
+      this._occupants(dtReal * this.simSpeedFactor());
     } else if (this.replayMode) {
       const R = this.replay;
       if (!R.paused) R.time = Math.min(R.end, R.time + dtReal * this.replaySpeed);

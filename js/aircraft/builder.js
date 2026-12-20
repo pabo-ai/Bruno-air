@@ -43,26 +43,27 @@ function prep(g) {
 // the nose is classified by its azimuth / elevation seen from the flight deck,
 // so the panes wrap around the nose like on a real airliner (two front panes,
 // two side panes and the sliding windows each side, with posts between).
-function paintWindscreen(def, g, gp, W, H, z0, z1) {
+function windscreenMask(def) {
   const F = def.model.fuselage, st = F.stations;
   const E = def.cockpitEye;
   const ex = 0, ey = E[1], ez = E[2];
   const R = st.reduce((m, s) => Math.max(m, s[1]), 0);
-  const k = clamp(Math.sqrt(R / 2), 0.85, 1.3); // flight decks grow much less than fuselages
+  const k = clamp(Math.sqrt(R / 2), 0.62, 1.3); // flight decks grow much less than fuselages
   const bEye = stationAt(st, ez)[1];
   const rk = Math.max(k, bEye / 1.6); // glass reaches the cabin walls on wide noses
   // panes: azimuth range (deg from straight ahead), sill height below the eye (m),
   // top edge elevation (deg) at both ends, and how far ahead of the eye the glass may reach
-  const panes = [
+  const panes = F.windscreenStyle === 'narrow' ? [
+    // superjumbo style: a slim band of six panes low on a tall, blunt face
+    { a0: 1.8, a1: 29, sill: 0.3, dip: 0.12, t0: 12, t1: 10.5, reach: 1.9 },
+    { a0: 32, a1: 56, sill: 0.25, t0: 9.5, t1: 6.5, reach: 1.85 },
+    { a0: 59, a1: 80, sill: 0.2, t0: 5.5, t1: 2.5, reach: 1.8 },
+    { a0: 83, a1: 100, sill: 0.17, t0: 1.5, t1: -0.5, reach: 1.8 },
+  ] : [
     { a0: 2.2, a1: 36, sill: 0.46, t0: 21, t1: 18, reach: 1.75 },
     { a0: 40, a1: 68, sill: 0.43, t0: 17, t1: 13.5, reach: 1.7 },
     { a0: 72, a1: 100, sill: 0.4, t0: 12.5, t1: 9, reach: 1.7 },
   ];
-  const zEnd = Math.min(z1, ez + 4);
-  const r0 = 0, r1 = Math.min(H - 1, Math.ceil(((zEnd - z0) / (z1 - z0)) * H));
-  const img = g.getImageData(0, r0, W, r1 - r0 + 1);
-  const D = img.data;
-  const SS = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
   const inside = (ph, z, S) => {
     const [a, b, yc] = S || stationAt(st, z);
     if (a < 0.05) return 0;
@@ -76,7 +77,7 @@ function paintWindscreen(def, g, gp, W, H, z0, z1) {
       if (az < p.a0 || az > p.a1) continue;
       const t = (az - p.a0) / (p.a1 - p.a0);
       const top = p.t0 + (p.t1 - p.t0) * t;
-      const sillY = ey - p.sill * k + 0.04 * k * t;
+      const sillY = ey - p.sill * k + 0.04 * k * t - (p.dip || 0) * k * (1 - t);
       if (y < sillY || el > top || hd > p.reach * rk) continue;
       // rounded corners (distance to the nearest two edges, in cm-ish units)
       const dA = Math.min(az - p.a0, p.a1 - az) * hd * 0.0175 / k;
@@ -87,6 +88,82 @@ function paintWindscreen(def, g, gp, W, H, z0, z1) {
     }
     return 0;
   };
+  // signed distance (m) to the nearest pane edge: > 0 inside glass, < 0 outside
+  const margin = (ph, z, S) => {
+    const [a, b, yc] = S || stationAt(st, z);
+    if (a < 0.05) return -1;
+    const si = Math.sin(ph), co = Math.cos(ph);
+    const x = b * Math.sign(si) * Math.pow(Math.abs(si), 0.92), y = yc + a * Math.sign(co) * Math.pow(Math.abs(co), 0.92);
+    const fwd = ez - z;
+    const hd = Math.hypot(x - ex, fwd);
+    const az = Math.atan2(Math.abs(x - ex), fwd) * 180 / Math.PI;
+    const el = Math.atan2(y - ey, hd) * 180 / Math.PI;
+    let best = -1;
+    for (const p of panes) {
+      const t = clamp((az - p.a0) / (p.a1 - p.a0), 0, 1);
+      const top = p.t0 + (p.t1 - p.t0) * t;
+      const sillY = ey - p.sill * k + 0.04 * k * t - (p.dip || 0) * k * (1 - t);
+      const m = Math.min((az - p.a0) * hd * 0.0175, (p.a1 - az) * hd * 0.0175, y - sillY, (top - el) * hd * 0.0175, p.reach * rk - hd);
+      if (m > best) best = m;
+    }
+    return best;
+  };
+  return { inside, margin, zEnd: ez + 4, k };
+}
+
+// Windscreen glass as its own fine mesh laid over the nose: the pane outline
+// comes from a signed distance per vertex, so edges stay crisp at any size.
+function windscreenGeometry(def, off) {
+  const F = def.model.fuselage, st = F.stations;
+  const { margin, zEnd, k } = windscreenMask(def);
+  const z0 = st[0][0];
+  const zA = Math.max(z0 + 0.01, def.cockpitEye[2] - 3.4 * k * 1.6), zB = Math.min(st[st.length - 1][0], zEnd);
+  const nz = Math.ceil((zB - zA) / (0.035 * k)), nph = 540;
+  const M = new Float32Array((nz + 1) * (nph + 1));
+  const S = [];
+  for (let j = 0; j <= nz; j++) {
+    const z = zA + ((zB - zA) * j) / nz;
+    S.push(stationAt(st, z));
+    for (let i = 0; i <= nph; i++) M[j * (nph + 1) + i] = margin((i / nph) * Math.PI * 2, z, S[j]);
+  }
+  const pos = [], col = [], idx = [], map = new Map();
+  const vert = (j, i) => {
+    const key = j * (nph + 1) + i;
+    let v = map.get(key);
+    if (v !== undefined) return v;
+    const z = zA + ((zB - zA) * j) / nz, [a, b, yc] = S[j], ph = (i / nph) * Math.PI * 2;
+    const si = Math.sin(ph), co = Math.cos(ph);
+    pos.push((b + off) * Math.sign(si) * Math.pow(Math.abs(si), 0.92), yc + (a + off) * Math.sign(co) * Math.pow(Math.abs(co), 0.92), z);
+    const m = M[key];
+    col.push(1, 1, 1, clamp(0.5 + m / 0.08, 0, 1));
+    v = pos.length / 3 - 1;
+    map.set(key, v);
+    return v;
+  };
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nph; i++) {
+    const q = [j * (nph + 1) + i, j * (nph + 1) + i + 1, (j + 1) * (nph + 1) + i, (j + 1) * (nph + 1) + i + 1];
+    if (Math.max(M[q[0]], M[q[1]], M[q[2]], M[q[3]]) < -0.02) continue;
+    const a = vert(j, i), b = vert(j, i + 1), c = vert(j + 1, i), d = vert(j + 1, i + 1);
+    idx.push(a, c, b, b, c, d);
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function paintWindscreen(def, g, gp, W, H, z0, z1) {
+  const st = def.model.fuselage.stations;
+  const { inside, zEnd: zE } = windscreenMask(def);
+  const zEnd = Math.min(z1, zE);
+  const r0 = 0, r1 = Math.min(H - 1, Math.ceil(((zEnd - z0) / (z1 - z0)) * H));
+  const img = g.getImageData(0, r0, W, r1 - r0 + 1);
+  const D = img.data;
+  const SS = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
   for (let row = r0; row <= r1; row++) {
     const zA = z0 + ((row + 0.25) / H) * (z1 - z0), zB = z0 + ((row + 0.75) / H) * (z1 - z0);
     const sA = stationAt(st, zA), sB = stationAt(st, zB);
@@ -180,11 +257,11 @@ function makeLivery(def) {
       const p1 = phiAt(d, wy + 0.5), p2 = phiAt(d, wy - 1.35);
       for (const [xa, xb] of [[xR(p1), xR(p2)], [xL(p2), xL(p1)]]) g.strokeRect(Math.min(xa, xb), y0 - hh / 2, Math.abs(xb - xa), hh);
     }
-    paintWindscreen(def, g, gp, W, H, z0, z1);
+    if (!def.big) paintWindscreen(def, g, gp, W, H, z0, z1);
   }
   // airline name along the upper fuselage
   const topRow = Math.max(...rows);
-  const nameY = F.windows ? topRow + (stationAt(st, 0)[0] - topRow) * 0.6 : 0.5;
+  const nameY = F.windows ? topRow + (stationAt(st, 0)[0] - topRow) * (stationAt(st, 0)[0] < 1.2 ? 0.68 : 0.6) : 0.5;
   const phN = phiAt(-3, nameY);
   g.fillStyle = L.stripe;
   const aMid = stationAt(st, 0)[0], Lf = z1 - z0;
@@ -192,7 +269,7 @@ function makeLivery(def) {
   g.font = `bold ${fontPx}px "Trebuchet MS", Arial, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const zN = F.windows ? (F.windows.z0 + F.windows.z1) * 0.5 - (F.windows.z1 - F.windows.z0) * 0.12 : -0.2;
-  const nameK = F.windows ? Math.min(2.63 * Math.sqrt(Lf / 40.5), aMid * (aMid < 1.8 ? 0.8 : 1.32), 2.8) * W / (fontPx * 2 * Math.PI * aMid) : (W / (2 * Math.PI * 2)) / (H / Lf) * 0.9 * 1024 / H;
+  const nameK = F.windows ? Math.min(2.63 * Math.sqrt(Lf / 40.5), aMid * (aMid < 1.2 ? 0.42 : aMid < 1.8 ? 0.8 : 1.32), 2.8) * W / (fontPx * 2 * Math.PI * aMid) : (W / (2 * Math.PI * 2)) / (H / Lf) * 0.9 * 1024 / H;
   g.save(); g.translate(xR(phN), zy(zN)); g.rotate(-Math.PI / 2); g.scale(1, nameK); g.fillText(L.name, 0, 0); g.restore();
   g.save(); g.translate(xL(phN), zy(zN)); g.rotate(Math.PI / 2); g.scale(1, nameK); g.fillText(L.name, 0, 0); g.restore();
   // registration near the tail
@@ -250,19 +327,19 @@ function linerTexture(def) {
   const len = st[st.length - 1][0] - st[0][0];
   const W = 256, H = 1024;
   const [c, g] = textures.canvas(W, H);
-  g.fillStyle = '#5b6a58'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#23282e'; g.fillRect(0, 0, W, H);
   // cabin sidewall panels around the window line (u≈0.25 and 0.75)
   if (F.windows) {
-    g.fillStyle = '#c9c6bd';
+    g.fillStyle = '#5d5c58';
     g.fillRect(W * 0.17, 0, W * 0.16, H); g.fillRect(W * 0.67, 0, W * 0.16, H);
     g.fillStyle = '#d8d5cc'; g.fillRect(W * 0.38, 0, W * 0.24, H * 0.0); // overhead
   }
   // stringers
-  g.fillStyle = 'rgba(150,158,165,0.55)';
+  g.fillStyle = 'rgba(110,118,126,0.5)';
   for (let k = 0; k < 40; k++) g.fillRect((k / 40) * W, 0, 1.6, H);
   // frames every ~0.53 m
   const pitch = (0.53 / len) * H;
-  g.fillStyle = '#8d949b';
+  g.fillStyle = '#454b53';
   for (let y = 0; y < H; y += pitch) g.fillRect(0, y, W, Math.max(1.2, pitch * 0.12));
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.flipY = false;
@@ -278,6 +355,80 @@ function floorTexture() {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
+}
+
+// inside of the nose: cockpit walls with the windscreen cut out, so the
+// flight deck view looks through exactly the panes painted on the outside
+function cockpitLinerTexture(def) {
+  const st = def.model.fuselage.stations;
+  const z0 = st[0][0], z1 = st[st.length - 1][0];
+  const { inside, zEnd } = windscreenMask(def);
+  // the texture only covers the nose (up to just behind the side windows);
+  // further aft the clamped last row (plain wall) is used
+  const vEnd = clamp((zEnd - z0) / (z1 - z0), 0.02, 1);
+  const W = 1536, H = 768;
+  const [c, g] = textures.canvas(W, H);
+  g.fillStyle = '#3a3f46'; g.fillRect(0, 0, W, H);
+  const zFirst = def.cockpitEye[2] - 3.2 * clamp(Math.sqrt(st.reduce((m, q) => Math.max(m, q[1]), 0) / 2), 0.62, 1.3) * 1.7;
+  g.fillStyle = 'rgba(255,255,255,0.05)';
+  for (let k = 0; k < 24; k++) g.fillRect((k / 24) * W, 0, 3, H);
+  const img = g.getImageData(0, 0, W, H);
+  const D = img.data;
+  const SS = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+  for (let row = 0; row < H - 2; row++) {
+    const zA = z0 + ((row + 0.25) / H) * vEnd * (z1 - z0), zB = z0 + ((row + 0.75) / H) * vEnd * (z1 - z0);
+    if (zB < zFirst) continue;
+    const sA = stationAt(st, zA), sB = stationAt(st, zB);
+    for (let px = 0; px < W; px++) {
+      if (Math.cos(((px + 0.5) / W) * Math.PI * 2) < -0.5) continue;
+      let cov = 0;
+      for (const [sx, sy] of SS) {
+        const ph = ((px + sx) / W) * Math.PI * 2;
+        if (sy < 0.5 ? inside(ph, zA, sA) : inside(ph, zB, sB)) cov++;
+      }
+      if (cov) D[(row * W + px) * 4 + 3] = 255 * (1 - cov / 4);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.flipY = false;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  t.repeat.set(1, 1 / vEnd);
+  t.anisotropy = 4;
+  return t;
+}
+// rows of passenger seats on each deck (seen through tears and broken ends)
+function seatRows(F, z0, z1, mat) {
+  const st = F.stations;
+  const decks = F.windows ? (F.windows.rows || [F.windows.y]) : [];
+  const pos = [];
+  for (const wy of decks) {
+    const fy = wy - 0.95;
+    for (let z = Math.max(z0, F.windows.z0) + 0.4; z < Math.min(z1, F.windows.z1) - 0.4; z += 0.82) {
+      if (F.doors.some((d) => Math.abs(z - d) < 1.1)) continue;
+      const [a, b, yc] = stationAt(st, z);
+      const ya = (fy + 0.45 - yc) / Math.max(0.1, a);
+      if (Math.abs(ya) > 0.95) continue;
+      const half = b * Math.sqrt(1 - ya * ya) * 0.88;
+      const aisles = half > 2.4 ? [-0.9, 0.9] : [0];
+      for (let x = -half + 0.28; x < half - 0.25; x += 0.5) {
+        if (aisles.some((ax) => Math.abs(x - ax) < 0.33)) continue;
+        pos.push(x, fy, z);
+      }
+    }
+  }
+  if (!pos.length) return null;
+  const seat = mergeGeometries([
+    new THREE.BoxGeometry(0.44, 0.1, 0.45).translate(0, 0.42, 0),
+    new THREE.BoxGeometry(0.44, 0.62, 0.09).translate(0, 0.74, 0.22),
+    new THREE.BoxGeometry(0.38, 0.4, 0.05).translate(0, 0.2, 0),
+  ]);
+  const m = new THREE.InstancedMesh(seat, mat, pos.length / 3);
+  const M4 = new THREE.Matrix4();
+  for (let i = 0; i < pos.length / 3; i++) m.setMatrixAt(i, M4.makeTranslation(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+  m.userData.noShatter = true;
+  m.castShadow = false; m.receiveShadow = false;
+  return m;
 }
 
 // ---------------------------------------------------------------- fuselage
@@ -534,12 +685,12 @@ function turbofan(E, mats) {
 function propeller(E, mats) {
   const g = new THREE.Group();
   const spin = new THREE.Group();
-  const k = E.nacelle ? E.nacelle.r / 0.32 : 1;
+  const k = E.spinner ? E.spinner / 0.17 : E.nacelle ? E.nacelle.r / 0.32 : 1;
   const spinner = new THREE.Mesh(prep(new THREE.ConeGeometry(0.17 * k, 0.42 * k, 20).rotateX(-Math.PI / 2)), E.nacelle ? mats.paintPlain : mats.paintAccent);
   spinner.position.z = -0.12 * k;
   spin.add(spinner);
   const nb = E.blades || 2;
-  const bw = E.nacelle ? 0.2 : 0.11;
+  const bw = E.nacelle || E.spinner ? 0.2 : 0.11;
   for (let i = 0; i < nb; i++) {
     const geo = prep(new THREE.BoxGeometry(bw, E.r, 0.035).translate(0, E.r / 2, 0));
     // taper toward the tip
@@ -663,6 +814,8 @@ export function buildAircraftModel(def) {
     interior: new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide }),
     rim: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.5, metalness: 0.7, side: THREE.DoubleSide }),
     liner: new THREE.MeshStandardMaterial({ color: 0xffffff, map: linerTexture(def), roughness: 0.85, metalness: 0.15, side: THREE.BackSide, vertexColors: true }),
+    belly: new THREE.MeshStandardMaterial({ color: 0xc9cdd3, roughness: 0.45, metalness: 0.25, vertexColors: true }),
+    seat: new THREE.MeshStandardMaterial({ color: 0x23407a, roughness: 0.9 }),
     floor: new THREE.MeshStandardMaterial({ color: 0xffffff, map: floorTexture(), roughness: 0.9, metalness: 0, side: THREE.DoubleSide }),
     dark: new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.5, metalness: 0.3, vertexColors: true }),
     tire: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9, metalness: 0 }),
@@ -698,9 +851,12 @@ export function buildAircraftModel(def) {
     const { geo, liner, floors, capA, capB } = fuselageSection(F, s.z0, s.z1, step, inset);
     const skin = addMesh(s.part, geo, mats.paint);
     skin.userData.tear = 'skin';
-    const ln = addMesh(s.part, liner, mats.liner);
+    const hasEye = big && def.cockpitEye[2] >= s.z0 && def.cockpitEye[2] < s.z1;
+    if (hasEye && !mats.cockpitLiner) mats.cockpitLiner = new THREE.MeshStandardMaterial({ map: cockpitLinerTexture(def), roughness: 0.8, metalness: 0.1, side: THREE.BackSide, alphaTest: 0.5, vertexColors: true });
+    const ln = addMesh(s.part, liner, hasEye ? mats.cockpitLiner : mats.liner);
     ln.castShadow = false;
     ln.userData.noShatter = true;
+    if (big) { const seats = seatRows(F, s.z0, s.z1, mats.seat); if (seats) P(s.part).group.add(seats); }
     for (const fg of floors) {
       const m = addMesh(s.part, fg, mats.floor, false);
       m.castShadow = false; m.userData.noShatter = true;
@@ -709,6 +865,23 @@ export function buildAircraftModel(def) {
       const m = addMesh(s.part, c, mats.rim, false);
       m.castShadow = false;
     }
+  }
+  // cockpit windscreen glass
+  if (big && F.windows) {
+    const wg = windscreenGeometry(def, 0.012 * Math.sqrt(S));
+    if (wg) {
+      const eyeSec = F.sections.find((q) => def.cockpitEye[2] >= q.z0 && def.cockpitEye[2] < q.z1) || F.sections[0];
+      mats.windscreen = new THREE.MeshPhysicalMaterial({ color: 0x0b1016, roughness: 0.12, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.08, vertexColors: true, alphaTest: 0.5, envMapIntensity: 0.45 });
+      const wm = addMesh(eyeSec.part, wg, mats.windscreen);
+      wm.castShadow = false;
+      wm.userData.noShatter = false;
+    }
+  }
+  // wing-body fairings, belly fairings and gear sponsons
+  for (const fr of M.fairings || []) {
+    const geo = new THREE.SphereGeometry(1, 32, 18).scale(fr.r[0], fr.r[1], fr.r[2]).translate(fr.c[0], fr.c[1], fr.c[2]);
+    const m = addMesh(fr.part, geo, fr.mat === 'belly' ? mats.belly : mats.paintPlain);
+    m.userData.tear = 'skin';
   }
   // canopy for light aircraft
   if (F.canopy) {
@@ -839,10 +1012,18 @@ export function buildAircraftModel(def) {
       e.group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       P(E.part).geos.push(new THREE.CylinderGeometry(E.r, E.r * 0.8, E.len, 10, 3).rotateX(Math.PI / 2).translate(E.pos[0], E.pos[1], E.pos[2]));
       // pylon
-      const ph = E.pylonH || E.r * 1.2;
-      const top = new THREE.Mesh(prep(new THREE.BoxGeometry(0.3 * E.r, ph, E.len * 0.95).translate(0, 0, 0)), mats.paintPlain);
-      top.position.set(E.pos[0], E.pos[1] + E.r + ph * 0.35, E.pos[2] + 0.25);
-      top.rotation.x = -0.06;
+      let top;
+      if (E.mount === 'fuselage') {
+        // rear-mounted engine: a short horizontal stub pylon into the tail cone
+        const inner = 0.25, w = Math.abs(E.pos[0]) - inner;
+        top = new THREE.Mesh(prep(new THREE.BoxGeometry(w, 0.16 * E.r * 2, E.len * 0.6)), mats.paintPlain);
+        top.position.set(Math.sign(E.pos[0]) * (inner + w / 2), E.pos[1], E.pos[2] + 0.1 * E.len);
+      } else {
+        const ph = E.pylonH || E.r * 1.2;
+        top = new THREE.Mesh(prep(new THREE.BoxGeometry(0.3 * E.r, ph, E.len * 0.95).translate(0, 0, 0)), mats.paintPlain);
+        top.position.set(E.pos[0], E.pos[1] + E.r + ph * 0.35, E.pos[2] + 0.25);
+      }
+      if (E.mount !== "fuselage") top.rotation.x = -0.06;
       top.castShadow = true;
       P(E.part).group.add(top);
       engines.push({ fan: e.fan, part: E.part, type: 'jet', pos: new V3(...E.pos), r: E.r, len: E.len, exhaust: new V3(E.pos[0], E.pos[1], E.pos[2] + E.len * 0.55) });
@@ -923,29 +1104,7 @@ export function buildAircraftModel(def) {
     return m;
   };
   if (big) {
-    const sill = eye.y - 0.2, roof = eye.y + 0.52, zf = eye.z - 1.05, zs = eye.z + 0.9;
-    const W2 = 1.45;
-    // windscreen frame: centre post, A pillars, side posts (raked)
-    const rake = 0.45;
-    bar(new V3(0, sill, zf), new V3(0, roof - 0.05, zf + rake), 0.06);
-    for (const sx of [-1, 1]) {
-      bar(new V3(sx * 0.95, sill, zf + 0.12), new V3(sx * 0.82, roof - 0.04, zf + rake + 0.05), 0.11);
-      bar(new V3(sx * 1.38, sill + 0.02, zf + 0.62), new V3(sx * 1.2, roof - 0.04, zf + rake + 0.55), 0.13);
-      bar(new V3(sx * 1.45, sill + 0.02, zf + 1.35), new V3(sx * 1.3, roof - 0.04, zf + 1.3), 0.16);
-      // side wall below the sill and behind the side windows
-      quad([new V3(sx * 1.45, sill - 1.1, zf), new V3(sx * 1.45, sill - 1.1, zs + 0.6), new V3(sx * 1.48, sill, zs + 0.6), new V3(sx * 1.42, sill, zf + 0.1)]);
-      quad([new V3(sx * 1.48, sill, zf + 1.45), new V3(sx * 1.48, sill, zs + 0.6), new V3(sx * 1.3, roof, zs + 0.6), new V3(sx * 1.32, roof, zf + 1.4)]);
-      // sill trim
-      bar(new V3(sx * 1.42, sill, zf + 0.1), new V3(sx * 1.48, sill, zf + 1.4), 0.06, trimMat);
-    }
-    // window bottom frame and ceiling
-    bar(new V3(-0.95, sill, zf + 0.12), new V3(0.95, sill, zf + 0.12), 0.07);
-    quad([new V3(-1.32, roof, zf + rake + 0.05), new V3(1.32, roof, zf + rake + 0.05), new V3(1.32, roof + 0.05, zs + 0.6), new V3(-1.32, roof + 0.05, zs + 0.6)]);
-    bar(new V3(-0.85, roof - 0.03, zf + rake + 0.05), new V3(0.85, roof - 0.03, zf + rake + 0.05), 0.12);
-    // floor and rear bulkhead
-    quad([new V3(-1.45, eye.y - 1.3, zf - 0.2), new V3(1.45, eye.y - 1.3, zf - 0.2), new V3(1.45, eye.y - 1.3, zs + 0.6), new V3(-1.45, eye.y - 1.3, zs + 0.6)], panelMat);
-    quad([new V3(-1.45, eye.y - 1.3, zs + 0.6), new V3(1.45, eye.y - 1.3, zs + 0.6), new V3(1.3, roof + 0.05, zs + 0.6), new V3(-1.3, roof + 0.05, zs + 0.6)], panelMat);
-    // seats
+    // the nose liner (with the windscreen cut out) forms the walls, roof and window posts
     for (const sx of [-0.55, 0.55]) {
       const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.9, 0.12), new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.9 }));
       seat.position.set(sx, eye.y - 0.35, eye.z + 0.42);
@@ -972,14 +1131,15 @@ export function buildAircraftModel(def) {
     cockpit.add(seat);
   }
   // glareshield + main panel
-  const fwd = big ? 1.05 : 0.75;
-  const panelW = big ? 2.0 : 1.0;
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(panelW, big ? 0.5 : 0.36, 0.12), panelMat);
-  panel.position.set(0, eye.y - (big ? 0.56 : 0.4), eye.z - fwd);
-  panel.rotation.x = -0.25;
+  const fwd = big ? 0.95 : 0.75;
+  const panelW = big ? 1.7 : 1.0;
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(panelW, big ? 0.42 : 0.36, 0.12), panelMat);
+  panel.position.set(0, eye.y - (big ? 0.72 : 0.4), eye.z - fwd);
+  panel.rotation.x = -0.3;
   cockpit.add(panel);
-  const glare = new THREE.Mesh(new THREE.BoxGeometry(panelW * 1.02, 0.06, big ? 0.5 : 0.3), panelMat);
-  glare.position.set(0, eye.y - (big ? 0.21 : 0.17), eye.z - fwd - 0.08);
+  // glareshield sits just below the window sill so it never hides the view ahead
+  const glare = new THREE.Mesh(new THREE.BoxGeometry(panelW * 1.02, 0.06, big ? 0.42 : 0.3), panelMat);
+  glare.position.set(0, eye.y - (big ? 0.48 : 0.17), eye.z - fwd - 0.1);
   cockpit.add(glare);
   // displays (canvas-driven, updated by the HUD module)
   const dispCanvas = document.createElement('canvas');
@@ -1000,10 +1160,19 @@ export function buildAircraftModel(def) {
     ov.rotation.x = 0.35;
     cockpit.add(ov);
   }
-  const yoke = new THREE.Mesh(new THREE.TorusGeometry(big ? 0.15 : 0.12, 0.018, 8, 20, Math.PI * 1.3), panelMat);
-  yoke.position.set(eye.x, eye.y - 0.42, eye.z - (big ? 0.55 : 0.45));
-  yoke.rotation.z = Math.PI * 0.85;
-  cockpit.add(yoke);
+  if (big && def.sound.type === 'jet') {
+    // fly-by-wire jets: small side-sticks beside each seat
+    for (const sx of [-1.05, 1.05]) {
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.16, 8), panelMat);
+      stick.position.set(sx, eye.y - 0.55, eye.z - 0.15);
+      cockpit.add(stick);
+    }
+  } else {
+    const yoke = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.016, 8, 20, Math.PI * 1.3), panelMat);
+    yoke.position.set(eye.x, eye.y - 0.55, eye.z - 0.5);
+    yoke.rotation.z = Math.PI * 0.85;
+    cockpit.add(yoke);
+  }
   cockpit.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
   if (def.cockpitScale) {
     // narrow flight decks: squeeze the frame sideways around the centreline

@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { FlightModel } from './flightmodel.js';
 import { buildAircraftModel } from './builder.js';
-import { deformMesh, finishDeform, resetMesh, tearMesh, collapseTris } from '../damage/deform.js';
+import { deformMesh, finishDeform, resetMesh, tearMesh, collapseTris, shredEdges } from '../damage/deform.js';
 import { Debris } from '../fx/debris.js';
+import { Occupants } from '../sim/occupants.js';
 import { clamp, DEG } from '../core/math.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
@@ -20,6 +21,7 @@ export class Aircraft {
     for (const [id, pr] of Object.entries(this.model.probes)) this.fm.setProbes(id, pr.pts, pr.area);
     // gear parts get a single probe at the wheel so detached gear still collides as debris
     this.big = !!def.big;
+    this.occupants = new Occupants(def);
     this.S = def.scale || 1; // size relative to the MJ-200 (fire, deformation, fragments)
     this.bends = {};
     this._tearT = {};
@@ -103,7 +105,9 @@ export class Aircraft {
     const M = this.model;
     M.cockpit.visible = on && M.cockpit.parent && M.cockpit.parent.parent === M.root;
     // hide the exterior forward fuselage so the cockpit frame is what you see
-    const hide = this.big ? ['nose'] : ['center'];
+    // airliners: the nose shell's liner (with the windscreen cut out) is the flight deck,
+    // and the outer skin is invisible from inside, so nothing needs hiding
+    const hide = this.big ? [] : ['center'];
     for (const id of hide) for (const m of M.parts[id].meshes) if (m.parent === M.parts[id].group) m.visible = !on;
     for (const id of hide) M.parts[id].group.children.forEach((o) => { if (o.isMesh && !M.parts[id].meshes.includes(o) && o !== M.parts.center.canopy) o.visible = !on; });
   }
@@ -154,7 +158,7 @@ export class Aircraft {
           const seed = this.deformSeed++;
           this.deformPart(e.part, e.r, dir, amount, radius, seed, soot);
           if (replay) replay.event({ t: time, type: 'deform', target: 'ac', part: e.part, point: e.r.toArray(), dir: dir.toArray(), amount, radius, seed, soot });
-          if (e.strong) this._crashDetail(e.part, e.r, dir, e.s, ctx, fm.vel, null);
+          if (e.strong) { this._crashDetail(e.part, e.r, dir, e.s, ctx, fm.vel, null); this.occupants.impact(e.part, e.s); }
           if (e.strong) {
             fx.impact(e.pos, e.n, e.s, e.vt, e.surface, fm.vel);
             if (e.s > 6) {
@@ -167,6 +171,8 @@ export class Aircraft {
             camera && camera.shake(Math.min(1.5, e.s / 15));
           } else {
             fx.scrape(e.pos, e.vt, e.surface, fm.vel);
+            // sliding hard on the ground slowly grinds through the skin
+            if (e.vt > 14 && e.surface !== 'water' && /^(nose|cabin|center|tail|eng|wing)/.test(e.part)) this._tear(e.part, e.r, (this.big ? 0.5 : 0.2) * this.S * (0.8 + Math.random() * 0.6), ctx, fm.vel, 'scrape');
             if (replay && Math.random() < 0.5) replay.event({ t: time, type: 'fx', kind: 'scrape', pos: e.pos.toArray(), vt: e.vt, surface: e.surface, vel: fm.vel.toArray() });
             audio && audio.scrape(e.vt, e.surface);
             camera && camera.shake(Math.min(0.4, e.vt / 80));
@@ -190,6 +196,7 @@ export class Aircraft {
           break;
         }
         case 'hullLoss': {
+          this.occupants.hullLoss();
           const p = fm.pos.clone();
           const k = Math.min(2.2, 0.5 + fm.fuel / (this.big ? 6000 * this.S : 80));
           if (fm.fuel > (this.big ? 300 : 5) && !this._inWater()) {
@@ -290,6 +297,7 @@ export class Aircraft {
   }
 
   _detach(e, ctx) {
+    if (e.reason !== 'snap' && e.parts.some((id) => /^(cabin|nose|tail|center)/.test(id))) this.occupants.separated(e.parts, e.severity || 0);
     const M = this.model;
     const parts = [];
     const probes = [];
@@ -367,6 +375,7 @@ export class Aircraft {
     }
     if (ctx.scars) ctx.scars.burn(d.pos, (this.big ? 10 : 3) * this.S, ctx.time, ctx.env || ctx.world.env);
     if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'shatter', debrisId: d.id });
+    this.occupants.shattered(d.partIds, severity);
     ctx.audio && ctx.audio.crunch(Math.min(1.5, severity / 30));
     ctx.fx.shards(d.pos, d.vel, 20, this.shardColors);
   }
@@ -390,6 +399,7 @@ export class Aircraft {
       let best = d.partIds[0], bd = 1e9;
       for (const id of d.partIds) { const pd = this.def.parts.find((x) => x.id === id); if (!pd) continue; const dd = pDesign.distanceToSquared(_v.set(...pd.c)); if (dd < bd) { bd = dd; best = id; } }
       this._crashDetail(best, pDesign, nBody, s, ctx, d.vel, d);
+      for (const id of d.partIds) this.occupants.impact(id, s);
     }
     if (strong) ctx.fx.impact(c.P, c.n, s, vt, c.surface, d.vel); else ctx.fx.scrape(c.P, vt, c.surface, d.vel);
     if (strong && ctx.audio) ctx.audio.impact(s * 0.6, c.surface);
@@ -430,7 +440,7 @@ export class Aircraft {
   _crashDetail(id, pDesign, dirBody, s, ctx, vel, debris) {
     if (!this.model.parts[id]) return;
     const S = this.big ? this.S : 0.3;
-    const thr = this.big ? 7 : 6;
+    const thr = this.big ? 5 : 5;
     if (s > thr) {
       const r = (0.55 + Math.min(2.4, (s - thr) * 0.09)) * S;
       this._tear(id, pDesign, r, ctx, vel, debris ? 'debris' : 'ac');
@@ -478,7 +488,7 @@ export class Aircraft {
     const now = ctx.time;
     if (!replaying) {
       const key = id + where;
-      if (this._tearT[key] !== undefined && now - this._tearT[key] < 0.12) return;
+      if (this._tearT[key] !== undefined && now - this._tearT[key] < (where === 'scrape' ? 0.28 : 0.1)) return;
       this._tearT[key] = now;
     }
     const seed = replaying ? replaying.seed : this.deformSeed++;
@@ -506,7 +516,10 @@ export class Aircraft {
       ctx.fx && ctx.fx.shards(centre, wv, Math.round(6 + radius * 4), this.shardColors);
       if (ctx.replay) ctx.replay.event({ t: now, type: 'fx', kind: 'shards', pos: centre.toArray(), n: Math.round(6 + radius * 4), colors: this.shardColors, vel: wv.toArray() });
     }
-    for (const [m, tris] of only) collapseTris(m, tris);
+    for (const [m, tris] of only) {
+      collapseTris(m, tris);
+      if (shredEdges(m, root, pDesign, m.userData.tear ? radius : radius * 0.55, seed)) this.dirtyMeshes.add(m);
+    }
     if (!replaying && ctx.replay) ctx.replay.event({ t: now, type: 'tear', part: id, point: pDesign.toArray(), radius, seed });
   }
   // detached gear legs drop their wheels, which then roll on their own
