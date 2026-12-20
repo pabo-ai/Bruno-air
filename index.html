@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Bruno Air</title>
+<meta name="claude:search" content="Bruno Air is a 3D flight and crash simulator that runs in the browser. Fly a fictional airliner or light trainer over islands, mountains, deserts, cities and oceans with realistic flight physics, weather, failures and structural damage; crashes break the aircraft into many pieces, and airport fire engines, ambulances, police, a rescue helicopter and boats respond, spray water on fires and evacuate passengers down slides. Similar to a sandbox plane crash game with emergency services and slow-motion replays.">
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bruno Air">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--glass:rgba(12,17,24,.74);--glass2:rgba(22,29,39,.9);--line:rgba(255,255,255,.1);--ink:#eef3f9;--dim:#9aa7b6;--accent:#f5a524;--ok:#3ddc97;--bad:#ff4d4d;--r:14px;--sat:env(safe-area-inset-top);--sab:env(safe-area-inset-bottom);--sal:env(safe-area-inset-left);--sar:env(safe-area-inset-right)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
+#hud{position:fixed;inset:0;pointer-events:none}
+#cloudfx{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(225,230,238,.55),rgba(210,216,226,.92));opacity:0;transition:opacity .25s}
+</style>
+<canvas id="view" tabindex="0"></canvas>
+<canvas id="hud"></canvas>
+<div id="cloudfx"></div>
+
+<style>
+#top{position:fixed;top:calc(10px + var(--sat));left:calc(10px + var(--sal));right:calc(10px + var(--sar));display:flex;gap:8px;align-items:center;pointer-events:none;z-index:5}
+#top .brand{pointer-events:auto;display:flex;align-items:center;gap:10px;background:var(--glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:12px;padding:0 14px 0 6px;height:44px;cursor:pointer}
+#top .brand i{width:32px;height:32px;border-radius:9px;background:var(--accent);display:grid;place-items:center;color:#1a1206;font-style:normal;font-weight:800}
+#top .brand b{font-weight:700;letter-spacing:.01em}
+#top .brand small{color:var(--dim);font-weight:500}
+#top .sp{flex:1}
+.tb{pointer-events:auto;height:44px;min-width:44px;padding:0 13px;display:inline-flex;align-items:center;gap:8px;background:var(--glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:12px;cursor:pointer;font-weight:600;font-size:14px}
+.tb:hover{background:var(--glass2)}
+.tb:focus-visible,.chip:focus-visible,.card:focus-visible,.row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tb.on{background:var(--accent);color:#1a1206;border-color:var(--accent)}
+.tb svg{width:18px;height:18px;flex:none}
+@media (max-width:760px){.tb span,#top .brand small{display:none}.tb{padding:0 11px}}
+@media (max-width:480px){#bHelp,#bFull{display:none}#top .brand b{display:none}#top .brand{padding:0 6px}#top{gap:6px}.tb{min-width:40px;padding:0 9px}}
+body.replaying #bPause,body.replaying #bReset,body.replaying #bSOS{display:none}
+.tb.sos{color:#ffd0c8;border-color:rgba(255,77,77,.45)}
+.tb.sos.live{background:#c4161c;color:#fff;border-color:#c4161c}
+#bSound .x{display:none}#bSound.off .x{display:inline}#bSound.off .w1,#bSound.off .w2{display:none}#bSound.off{color:var(--dim)}
+#sos{position:fixed;top:calc(62px + var(--sat));right:calc(10px + var(--sar));z-index:8;width:min(330px,calc(100vw - 20px));background:rgba(13,18,26,.95);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#sos[hidden]{display:none}
+#sos h4{margin:0 0 4px;font-size:15px}
+#sos p{margin:0 0 10px;color:var(--dim);font-size:12.5px}
+#sos .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#sos .grid button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.05);font-weight:600;font-size:13px;cursor:pointer;text-align:left;padding:0 10px;display:flex;align-items:center;gap:8px}
+#sos .grid button i{width:10px;height:10px;border-radius:3px;flex:none}
+#sos .grid .wide{grid-column:1/-1;background:#c4161c;border-color:#c4161c;color:#fff;justify-content:center}
+#sos .tgs{margin-top:10px;display:grid;gap:4px}
+#sos .tgs label{display:flex;align-items:center;gap:10px;min-height:38px;font-size:13px;color:var(--ink)}
+#sos .tgs input{width:18px;height:18px;accent-color:var(--accent)}
+</style>
+<header id="top">
+  <div class="brand" id="bMenu" role="button" tabindex="0" aria-label="Open sandbox menu"><i>B</i><b>Bruno Air</b><small>Flight &amp; crash sim</small></div>
+  <div class="sp"></div>
+  <button class="tb sos" id="bSOS" aria-label="Emergency services"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18v-5a6 6 0 0 1 12 0v5"/><path d="M4 18h16v3H4z" fill="currentColor"/><path d="M12 2v2M4.2 5.2l1.4 1.4M19.8 5.2l-1.4 1.4"/></svg><span>Emergency</span></button>
+  <button class="tb" id="bSound" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="w1" d="M16 9a4 4 0 0 1 0 6"/><path class="w2" d="M18.5 6.5a8 8 0 0 1 0 11"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>
+  <button class="tb" id="bCam" aria-label="Cycle camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg><span id="bCamLabel">Chase</span></button>
+  <button class="tb" id="bReplay" aria-label="Replay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg><span>Replay</span></button>
+  <button class="tb" id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><span>Pause</span></button>
+  <button class="tb" id="bReset" aria-label="Reset flight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg><span>Reset</span></button>
+  <button class="tb" id="bHelp" aria-label="Controls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg></button>
+  <button class="tb" id="bFull" aria-label="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</header>
+
+<div id="sos" hidden role="dialog" aria-label="Emergency services">
+  <h4>Emergency services</h4>
+  <p>Units drive to the aircraft, spray foam and water on the fires, and look after the passengers.</p>
+  <div class="grid">
+    <button class="wide" data-sos="all">Call all services</button>
+    <button data-sos="fire"><i style="background:#c4161c"></i>Fire engine</button>
+    <button data-sos="ladder"><i style="background:#e0453a"></i>Aerial ladder</button>
+    <button data-sos="ambulance"><i style="background:#f2e11b"></i>Ambulance</button>
+    <button data-sos="police"><i style="background:#1b3f99"></i>Police car</button>
+    <button data-sos="heli"><i style="background:#f2c200"></i>Helicopter</button>
+    <button data-sos="boat"><i style="background:#ef6a12"></i>Rescue boat</button>
+    <button data-sos="evacuate"><i style="background:#f2c21b;border-radius:50%"></i>Evacuate</button>
+    <button data-sos="clear"><i style="background:#666"></i>Clear scene</button>
+  </div>
+  <div class="tgs">
+    <label><input type="checkbox" id="sAutoD">Dispatch automatically after a crash</label>
+    <label><input type="checkbox" id="sAutoE">Evacuate automatically when stopped</label>
+  </div>
+</div>
+
+<style>
+#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(110px + var(--sab));display:flex;flex-direction:column;align-items:center;gap:6px;z-index:6;pointer-events:none;width:min(92vw,520px)}
+.toast{background:var(--glass2);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);padding:9px 16px;border-radius:10px;font-weight:600;font-size:14px;animation:tin .25s ease;transition:opacity .4s,transform .4s;text-align:center}
+.toast.warn{border-color:rgba(245,165,36,.6);color:#ffd28a}
+.toast.bad{border-color:rgba(255,77,77,.7);color:#ffb3b3}
+.toast.out{opacity:0;transform:translateY(6px)}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+</style>
+<div id="toasts" aria-live="polite"></div>
+
+<style>
+#menu{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(4,7,11,.45);padding:calc(12px + var(--sat)) 12px calc(12px + var(--sab))}
+#menu[hidden]{display:none}
+.sheet{width:min(860px,100%);max-height:100%;display:flex;flex-direction:column;background:rgba(13,18,26,.94);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.5);overflow:hidden}
+.sheet header{display:flex;align-items:center;gap:12px;padding:16px 18px 0}
+.sheet header h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.01em;flex:1}
+.sheet header h2 span{color:var(--accent)}
+#menuTabs{display:flex;gap:4px;padding:12px 14px 0;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+#menuTabs button{flex:none;background:none;border:0;padding:10px 14px 12px;font-weight:600;color:var(--dim);cursor:pointer;border-bottom:2px solid transparent;min-height:44px}
+#menuTabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+#menuBody{min-height:0;flex:1 1 auto;padding:6px 18px 18px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;user-select:text}
+#menuBody h3{font-size:13px;font-weight:700;color:var(--dim);margin:18px 0 8px;display:flex;gap:10px}
+#menuBody h3 em{font-style:normal;color:var(--ink);font-family:"JetBrains Mono",monospace;font-weight:500}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px}
+.card,.row{text-align:left;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:3px;min-height:44px}
+.card b,.row b{font-size:15px}
+.card small{color:var(--accent);font-weight:600;font-size:12px}
+.card span,.row span{color:var(--dim);font-size:13px}
+.card.on,.row.on{border-color:var(--accent);background:rgba(245,165,36,.1)}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.toggles+.chips{margin-top:12px}
+.chip{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:999px;padding:0 15px;min-height:40px;cursor:pointer;font-weight:600;font-size:14px}
+.chip.on{background:var(--accent);color:#1a1206;border-color:var(--accent)}
+.toggles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:6px}
+.tg{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--line);cursor:pointer}
+.tg input{width:20px;height:20px;accent-color:var(--accent);flex:none}
+.sl{display:flex;align-items:center;gap:12px;color:var(--dim);font-weight:600;font-size:13px;margin:6px 0}
+.sl input{flex:1}
+input[type=range]{width:100%;accent-color:var(--accent);height:32px}
+.note{color:var(--dim);font-size:13px;margin:10px 0 0;max-width:70ch}
+.keys{border-collapse:collapse;width:100%;font-size:14px}
+.keys td{padding:6px 8px;border-bottom:1px solid var(--line)}
+kbd{font-family:"JetBrains Mono",monospace;font-size:12px;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:6px;padding:2px 7px;white-space:nowrap}
+.sheet footer{display:flex;gap:10px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:rgba(0,0,0,.15)}
+.btn{min-height:46px;padding:0 22px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);font-weight:700;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#1a1206}
+</style>
+<section id="menu" hidden>
+  <div class="sheet" role="dialog" aria-label="Sandbox">
+    <header><h2>Sandbox <span>·</span> Bruno Air</h2></header>
+    <nav id="menuTabs">
+      <button data-tab="flight">Flight</button><button data-tab="weather">Weather &amp; time</button><button data-tab="failures">Failures</button><button data-tab="settings">Settings</button><button data-tab="controls">Controls</button>
+    </nav>
+    <div id="menuBody"></div>
+    <footer><button class="btn" id="mClose">Resume</button><button class="btn primary" id="mFly">Fly with these settings</button></footer>
+  </div>
+</section>
+
+<style>
+#replayBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + var(--sab));width:min(980px,calc(100% - 20px));background:var(--glass2);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;padding:10px 12px;z-index:7;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#replayBar[hidden]{display:none}
+#replayBar .lbl{font-weight:800;color:var(--accent);letter-spacing:.02em;padding:0 6px}
+#replayBar .grow{flex:1 1 220px;display:flex;align-items:center;gap:10px}
+#rTime{font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--dim);white-space:nowrap;min-width:9.5em;text-align:right}
+#replayBar .group{display:flex;gap:4px;flex-wrap:wrap}
+#replayBar .chip{min-height:38px;padding:0 12px;font-size:13px}
+</style>
+<div id="replayBar" hidden>
+  <span class="lbl">REPLAY</span>
+  <button class="chip" id="rPlay">Pause</button>
+  <button class="chip" id="rImpact">Jump to impact</button>
+  <div class="grow"><input type="range" id="rScrub" min="0" max="1" step="0.01" aria-label="Replay timeline"><span id="rTime">0.0 s</span></div>
+  <div class="group" aria-label="Playback speed"><button class="chip" data-rs="0.1">0.1×</button><button class="chip" data-rs="0.25">0.25×</button><button class="chip" data-rs="0.5">0.5×</button><button class="chip" data-rs="1">1×</button></div>
+  <div class="group" aria-label="Replay camera"><button class="chip" data-rc="cinematic">Cinematic</button><button class="chip" data-rc="chase">Chase</button><button class="chip" data-rc="orbit">Orbit</button><button class="chip" data-rc="tower">Flyby</button><button class="chip" data-rc="free">Free</button><button class="chip" data-rc="cockpit">Cockpit</button></div>
+  <button class="chip on" id="rExit">Back to flight</button>
+</div>
+
+<style>
+#touch{position:fixed;inset:0;pointer-events:none;z-index:4}
+#touch[hidden]{display:none}
+#touch>*{pointer-events:auto;touch-action:none}
+#tStick{position:absolute;left:calc(22px + var(--sal));bottom:calc(26px + var(--sab));width:150px;height:150px;border-radius:50%;background:rgba(12,17,24,.42);border:1px solid rgba(255,255,255,.18);display:grid;place-items:center}
+#tStick::before,#tStick::after{content:"";position:absolute;background:rgba(255,255,255,.12)}
+#tStick::before{width:1px;height:70%}#tStick::after{height:1px;width:70%}
+#tKnob{width:64px;height:64px;border-radius:50%;background:rgba(238,243,249,.85);box-shadow:0 4px 18px rgba(0,0,0,.4);transition:transform .05s}
+#tThr{position:absolute;right:calc(22px + var(--sar));bottom:calc(26px + var(--sab));width:62px;height:200px;border-radius:16px;background:rgba(12,17,24,.42);border:1px solid rgba(255,255,255,.18);overflow:hidden}
+#tThrFill{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(to top,rgba(245,165,36,.85),rgba(245,165,36,.45))}
+#tThr span{position:absolute;top:8px;left:0;right:0;text-align:center;font-size:11px;font-weight:700;color:var(--ink)}
+#tRud{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(26px + var(--sab));width:min(300px,40vw);height:46px;border-radius:23px;background:rgba(12,17,24,.42);border:1px solid rgba(255,255,255,.18);display:grid;place-items:center}
+#tRudKnob{width:40px;height:40px;border-radius:50%;background:rgba(238,243,249,.85)}
+#tBtns{position:absolute;right:calc(100px + var(--sar));bottom:calc(26px + var(--sab));display:grid;grid-template-columns:repeat(2,64px);gap:8px}
+#tBtns button{height:48px;border-radius:12px;background:rgba(12,17,24,.55);border:1px solid rgba(255,255,255,.2);font-weight:700;font-size:12px}
+#tBtns button:active{background:var(--accent);color:#1a1206}
+@media (max-width:700px){#tStick{width:124px;height:124px}#tKnob{width:54px;height:54px}#tThr{height:150px;width:54px}#tRud{width:min(220px,46vw);bottom:calc(160px + var(--sab))}#tBtns{right:calc(88px + var(--sar));grid-template-columns:repeat(2,56px)}#tBtns button{height:42px;font-size:11px}}
+@media (max-height:500px){#tStick{width:120px;height:120px}#tThr{height:140px}#tBtns{grid-template-columns:repeat(3,58px)}#tBtns button{height:40px}#tRud{width:min(220px,30vw)}}
+</style>
+<div id="touch" hidden>
+  <div id="tStick" aria-label="Flight stick"><div id="tKnob"></div></div>
+  <div id="tRud" aria-label="Rudder"><div id="tRudKnob"></div></div>
+  <div id="tBtns">
+    <button data-act="gear">GEAR</button><button data-act="camera">CAM</button>
+    <button data-act="flapsDown">FLAP +</button><button data-act="flapsUp">FLAP −</button>
+    <button data-act="brake">BRAKE</button><button data-act="spoiler">SPD BRK</button>
+  </div>
+  <div id="tThr" aria-label="Throttle"><div id="tThrFill"></div><span>THR</span></div>
+</div>
+
+<style>
+#loading{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 30%,#1b2635,#0b0f14 70%);transition:opacity .6s}
+#loading.done{opacity:0;pointer-events:none}
+#loading .box{width:min(420px,86vw);text-align:center}
+#loading h1{font-size:40px;line-height:1.05;margin:0 0 6px;font-weight:800;letter-spacing:-.02em}
+#loading h1 span{color:var(--accent)}
+#loading p{color:var(--dim);margin:0 0 26px}
+#loading .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden}
+#loadBar{height:100%;width:0;background:var(--accent);transition:width .2s}
+#loadText{margin-top:12px;font-size:13px;color:var(--dim);font-family:"JetBrains Mono",monospace}
+#loading .hint{margin-top:28px;font-size:13px;color:var(--dim)}
+</style>
+<div id="loading">
+  <div class="box">
+    <h1>Bruno <span>Air</span></h1>
+    <p>Flight physics, structural damage and cinematic replays</p>
+    <div class="bar"><div id="loadBar"></div></div>
+    <div id="loadText">Loading 3D engine…</div>
+    <div class="hint">Esc opens the sandbox menu · R replays your last flight</div>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/"
+} }
+</script>
+<script>setTimeout(function(){var L=document.getElementById('loading'),t=document.getElementById('loadText');if(L&&!L.hidden&&!L.classList.contains('done')&&t&&/Loading 3D engine/.test(t.textContent))t.textContent='The 3D engine is taking a long time to start. Check that WebGL is enabled, then reload.';},25000);</script>
+<script type="module" src="js/main.js"></script>
+<script>
+// installable web app: offline cache when served from your own site (not inside an embedded frame)
+try { if ('serviceWorker' in navigator && window.top === window.self && /^https:|^http:\/\/localhost/.test(location.href)) addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); } catch (e) {}
+</script>
+</body>
+</html>
