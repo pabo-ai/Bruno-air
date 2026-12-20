@@ -3,7 +3,7 @@
 // fence, anti-aircraft guns, patrolling armed guards, a shooting range,
 // trucks and target drones. Everything shootable is registered with Combat.
 import * as THREE from 'three';
-import { buildAircraftModel } from '../aircraft/builder.js';
+import { buildAircraftModel, bakeStatic } from '../aircraft/builder.js';
 import { AIRCRAFT } from '../aircraft/definitions.js';
 import { Crowd } from '../emergency/models.js';
 import { textures } from '../core/textures.js';
@@ -85,8 +85,9 @@ export class MilitaryBase {
     };
     // ---- parked fighter template
     this.jetDef = AIRCRAFT.af9;
-    const tpl = buildAircraftModel(this.jetDef).root;
-    tpl.traverse((ob) => { if (ob.isSprite || ob.isLight) ob.visible = false; });
+    const raw = buildAircraftModel(this.jetDef, { lite: true }).root;
+    raw.traverse((ob) => { if (ob.isSprite || ob.isLight) ob.visible = false; });
+    const tpl = bakeStatic(raw);
     const gd = this.jetDef.gears[1];
     this.jetGroundY = -(gd.attach[1] - gd.ext - gd.r) - 0.05;
     this.jets = [];

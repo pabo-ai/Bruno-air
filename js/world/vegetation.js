@@ -34,16 +34,21 @@ function jiggle(g, amt, rnd) {
   return g;
 }
 
+// Two levels of detail: index 0..2 near (conifer, broadleaf, shrub), and a
+// much lighter set for trees further away.
 export function buildTreeGeometries() {
+  return { hi: buildSet(false), lo: buildSet(true) };
+}
+function buildSet(lo) {
   const rnd = mulberry32(42);
   const bark = [0.24, 0.17, 0.11];
   // conifer
   const parts = [];
-  const trunk = new THREE.CylinderGeometry(0.22, 0.4, 4, 6).translate(0, 2, 0);
+  const trunk = new THREE.CylinderGeometry(0.22, 0.4, 4, lo ? 4 : 6, 1, true).translate(0, 2, 0);
   parts.push(colorize(trunk, bark, 0.1, rnd));
-  const layers = [[2.9, 6.5, 2.4], [2.3, 5.6, 6.2], [1.7, 5.0, 9.6], [1.05, 4.2, 12.6]];
+  const layers = lo ? [[2.8, 8.5, 2.4], [1.7, 7.5, 8.6]] : [[2.9, 6.5, 2.4], [2.3, 5.6, 6.2], [1.7, 5.0, 9.6], [1.05, 4.2, 12.6]];
   for (const [r, h, y] of layers) {
-    let c = new THREE.ConeGeometry(r, h, 8, 1).translate(0, y + h / 2, 0);
+    let c = new THREE.ConeGeometry(r, h, lo ? 5 : 7, 1, true).translate(0, y + h / 2, 0);
     c = jiggle(c.toNonIndexed(), 0.5, rnd);
     parts.push(colorize(c, [0.07, 0.16, 0.08], 0.3, rnd));
   }
@@ -51,17 +56,17 @@ export function buildTreeGeometries() {
   conifer.computeVertexNormals();
   // broadleaf
   const p2 = [];
-  p2.push(colorize(new THREE.CylinderGeometry(0.28, 0.45, 5.5, 6).translate(0, 2.75, 0), bark, 0.1, rnd));
-  const blobs = [[0, 8.6, 0, 3.9], [1.9, 7.4, 0.7, 2.8], [-1.6, 7.6, -0.9, 3.0], [0.3, 10.6, -0.3, 2.6], [-0.4, 7.2, 1.8, 2.4]];
+  p2.push(colorize(new THREE.CylinderGeometry(0.28, 0.45, 5.5, lo ? 4 : 6, 1, true).translate(0, 2.75, 0), bark, 0.1, rnd));
+  const blobs = lo ? [[0, 8.4, 0, 4.4], [0.4, 10.4, -0.3, 3.0]] : [[0, 8.6, 0, 3.9], [1.9, 7.4, 0.7, 2.8], [-1.6, 7.6, -0.9, 3.0], [0.3, 10.6, -0.3, 2.6], [-0.4, 7.2, 1.8, 2.4]];
   for (const [x, y, z, r] of blobs) {
-    let s = new THREE.IcosahedronGeometry(r, 1).scale(1, 0.85, 1).translate(x, y, z);
+    let s = new THREE.IcosahedronGeometry(r, 0).scale(1, 0.85, 1).translate(x, y, z);
     s = jiggle(s.toNonIndexed(), r * 0.35, rnd);
     p2.push(colorize(s, [0.13, 0.24, 0.08], 0.35, rnd));
   }
   const broad = mergeGeometries(p2);
   // shrub / desert bush
   const p3 = [];
-  for (const [x, y, z, r] of [[0, 1.4, 0, 1.6], [0.9, 1.1, 0.4, 1.1], [-0.8, 1.0, -0.3, 1.2]]) {
+  for (const [x, y, z, r] of lo ? [[0, 1.3, 0, 1.9]] : [[0, 1.4, 0, 1.6], [0.9, 1.1, 0.4, 1.1], [-0.8, 1.0, -0.3, 1.2]]) {
     let s = new THREE.IcosahedronGeometry(r, 0).scale(1, 0.8, 1).translate(x, y, z);
     s = jiggle(s.toNonIndexed(), r * 0.4, rnd);
     p3.push(colorize(s, [0.28, 0.3, 0.14], 0.35, rnd));

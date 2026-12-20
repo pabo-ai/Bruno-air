@@ -31,7 +31,8 @@ export class World {
     this.city = new City(scene, map, this.terrain.fn, this.obstacles, quality);
     this.combat = new Combat(scene, quality);
     this.base = new MilitaryBase(scene, map, this.obstacles, this.combat, quality);
-    this.parked = new ParkedPlanes(scene, map, this.combat);
+    this.parked = new ParkedPlanes(scene, map, this.combat, this.obstacles);
+    this.parked.world = this;
     this.life = new CityLife(scene, map, this.city, this.combat, quality);
     this.fragments = null;
     this.wind = new WindField(map.seed + 4);

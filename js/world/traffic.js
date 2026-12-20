@@ -158,7 +158,13 @@ export class CityLife {
       const d = Math.hypot(fx, fz), lim = G.c.r * 0.8;
       if (d > lim) { fx *= lim / d; fz *= lim / d; }
       this.focus.x = fx; this.focus.z = fz;
+      // how far the viewer is from the streets: skip what can't be seen
+      const wx = G.c.x + fx * G.ca - fz * G.sa, wz = G.c.z + fx * G.sa + fz * G.ca;
+      this.viewD = Math.hypot(cam.x - wx, cam.z - wz, Math.max(0, cam.y - env.groundHeight(cam.x, cam.z) - 200));
     }
+    const carsOn = this.viewD < 3500, peopleOn = this.viewD < 1400;
+    this.body.visible = this.cabin.visible = carsOn;
+    for (const m of this.crowd.meshes) m.visible = peopleOn;
     // an aircraft (or a big piece of one) ploughing through the streets
     const hazards = [];
     if (ac) {
@@ -170,7 +176,7 @@ export class CityLife {
     for (const a of this.alarms) a.t -= dt;
     this.alarms = this.alarms.filter((a) => a.t > 0);
     // ---- cars
-    for (let i = 0; i < this.cars.length; i++) {
+    if (carsOn) for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
       if (!c.dead && this._far(c)) this._place(c);
       if (!c.dead) this._advance(c, c.speed * dt);
@@ -188,8 +194,8 @@ export class CityLife {
       this.body.setMatrixAt(i, _m);
       this.cabin.setMatrixAt(i, _m);
     }
-    this.body.instanceMatrix.needsUpdate = true;
-    this.cabin.instanceMatrix.needsUpdate = true;
+    if (carsOn) { this.body.instanceMatrix.needsUpdate = true; this.cabin.instanceMatrix.needsUpdate = true; }
+    if (!peopleOn) return;
     // ---- people
     for (const w of this.people) {
       const p = w.p;

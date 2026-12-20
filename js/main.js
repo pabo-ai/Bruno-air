@@ -113,6 +113,25 @@ class Game {
     c.addPass(new OutputPass());
     this.composer = c;
   }
+  // Keep the frame rate up on slower devices: render at a lower resolution
+  // while frames are slow, and creep back up when there is headroom.
+  _adaptResolution(dt) {
+    if (this.loadingWorld || document.hidden) return;
+    const P = (this._perf ||= { ema: 1 / 60, t: 0, scale: 1 });
+    P.ema += (dt - P.ema) * 0.05;
+    P.t += dt;
+    if (P.t < 2) return;
+    P.t = 0;
+    const base = { low: 1, medium: Math.min(devicePixelRatio, 1.5), high: Math.min(devicePixelRatio, 1.5), ultra: Math.min(devicePixelRatio, 2) }[this.settings.quality] || 1;
+    let s = P.scale;
+    if (P.ema > 1 / 27) s = Math.max(0.55, s - 0.12);
+    else if (P.ema < 1 / 52) s = Math.min(1, s + 0.08);
+    if (Math.abs(s - P.scale) < 1e-3) return;
+    P.scale = s;
+    this.renderer.setPixelRatio(Math.max(0.6, base * s));
+    this.renderer.setSize(innerWidth, innerHeight);
+    if (this.composer) this._initComposer();
+  }
   _resize() {
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
@@ -820,6 +839,7 @@ class Game {
     const dtReal = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     if (!this.ac) return;
+    this._adaptResolution(dtReal);
     const ac = this.ac, fm = ac.fm, I = this.input;
     const inp = I.update(dtReal, this.foot ? 'free' : this.rig.mode);
     if (this.foot) { if (inp.dx || inp.dy) this.foot.look(inp.dx, inp.dy); }

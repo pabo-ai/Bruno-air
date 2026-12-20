@@ -236,6 +236,8 @@ export class Aircraft {
             world.destroyBuilding(o, e.pos, fm.vel);
             if (replay) replay.event({ t: time, type: 'building', id: o.id });
           }
+          // a parked airliner: it breaks up too
+          else if (o && o.kind === 'parked' && e.speed > 5 && world.parked) world.parked.smash(o.plane, e.pos, fm.vel.clone(), { ...ctx, world });
           break;
         }
         case 'treeHit': {

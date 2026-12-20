@@ -1,6 +1,6 @@
 // Offline cache: the whole game is precached on first visit, so it starts
 // without a connection afterwards. Bump VERSION when files change.
-const VERSION = 'bruno-air-v7';
+const VERSION = 'bruno-air-v8';
 const FILES = [
 "./",
 "index.html",

@@ -1276,3 +1276,58 @@ export function buildAircraftModel(def, opts = {}) {
   // shared materials may need a per-part tint on damage; keep as is (vertex colours carry soot)
   return { root, parts, controls, engines, gears, lights, cockpit, missiles, cockpitDisplay: { canvas: dispCanvas, tex: dispTex }, probes, mats, eye };
 }
+
+// Merge a parked (non-flying) aircraft model into one mesh per material, so a
+// scenery jet costs a handful of draw calls instead of a hundred. Sprites,
+// lights and hidden parts are dropped; instanced meshes are kept as they are.
+export function bakeStatic(root) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const groups = new Map();
+  const keep = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    let vis = true;
+    for (let p = o; p && p !== root; p = p.parent) if (!p.visible) vis = false;
+    if (!vis) return;
+    if (o.isInstancedMesh) { keep.push(o); return; }
+    const mat = o.material;
+    if (Array.isArray(mat)) return;
+    const key = mat.uuid + (o.castShadow ? 's' : '');
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { mat, cast: o.castShadow, geos: [] }));
+    let geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+    g.geos.push(geo);
+  });
+  const out = new THREE.Group();
+  out.name = 'baked';
+  for (const g of groups.values()) {
+    // every geometry in a group needs the same attributes: fill the gaps
+    const names = new Map();
+    for (const geo of g.geos) for (const [n, a] of Object.entries(geo.attributes)) if (n === 'position' || n === 'normal' || n === 'uv' || n === 'color') names.set(n, a.itemSize);
+    for (const geo of g.geos) {
+      for (const n of Object.keys(geo.attributes)) if (!names.has(n)) geo.deleteAttribute(n);
+      for (const [n, size] of names) if (!geo.attributes[n]) {
+        const arr = new Float32Array(geo.attributes.position.count * size);
+        if (n === 'color') arr.fill(1);
+        geo.setAttribute(n, new THREE.BufferAttribute(arr, size));
+      }
+      for (const n of Object.keys(geo.morphAttributes)) delete geo.morphAttributes[n];
+      geo.clearGroups();
+    }
+    const merged = mergeGeometries(g.geos, false);
+    for (const geo of g.geos) geo.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere(); merged.computeBoundingBox();
+    const m = new THREE.Mesh(merged, g.mat);
+    m.castShadow = g.cast; m.receiveShadow = true;
+    out.add(m);
+  }
+  for (const k of keep) {
+    const m = k.clone();
+    m.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, k.matrixWorld));
+    out.add(m);
+  }
+  return out;
+}

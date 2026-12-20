@@ -52,9 +52,11 @@ export class Occupants {
     this.crashed = true;
   }
   hullLoss() { this.crashed = true; }
+  // everyone still alive has left the aircraft: the count no longer changes
+  evacuate(n) { this.out = n; }
   // per-second effects of fire and water while people are still inside
   step(dt, { burning, inWater, evacuated }) {
-    if (!this.crashed) return;
+    if (!this.crashed || this.out !== undefined) return;
     const k = evacuated ? 0.15 : 1;
     for (const g of this.groups) {
       if (burning) g.fire = Math.min(0.7, g.fire + dt * 0.004 * k);
@@ -66,6 +68,7 @@ export class Occupants {
     return Math.min(1, Math.pow((s - 11) / 42, 1.5));
   }
   get alive() {
+    if (this.out !== undefined) return this.out;
     let a = 0;
     for (const g of this.groups) {
       let surv = (1 - Occupants.impactLoss(g.maxS)) * (1 - g.broken) * (1 - g.fire) * (1 - g.water);

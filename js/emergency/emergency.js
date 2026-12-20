@@ -35,7 +35,8 @@ export class Emergency {
     this.env = world.env;
     this.fx = fx;
     this.audio = audio;
-    this.crowd = new Crowd(scene, quality === 'low' ? 120 : quality === 'medium' ? 180 : 260);
+    // room for crews plus every survivor of the largest aircraft
+    this.crowd = new Crowd(scene, 640);
     this.vehicles = [];
     this.slides = [];
     this.incident = null;
@@ -276,11 +277,18 @@ export class Emergency {
       const a = new THREE.Vector3(-0.9, -0.3, 0).applyMatrix4(M);
       exits.push({ a, b: a.clone().add(new THREE.Vector3(-1.5, 0, 0).transformDirection(M).multiplyScalar(2)), noSlide: true });
     }
+    const alive = ac.occupants ? ac.occupants.alive : (big ? 90 : 2);
+    if (!exits.length && alive > 0) {
+      // no door left on the wreck: survivors climb out through the breaks
+      const a = ac.group.position.clone(); a.y = Math.max(this._ground(a.x, a.z) + 0.3, a.y - 1);
+      const side = new THREE.Vector3(1, 0, 0).transformDirection(M); side.y = 0; side.normalize();
+      exits.push({ a, b: a.clone().addScaledVector(side, 6), noSlide: true });
+    }
     if (!exits.length) return false;
     for (const e of exits) if (!e.noSlide) this._slide(e);
-    // everyone who survived walks off (limited only by how many figures the crowd can draw)
-    const alive = ac.occupants ? ac.occupants.alive : (big ? 90 : 2);
-    const n = Math.max(0, Math.min(alive, this.crowd.max - this.crowd.list.length - (big ? 30 : 0)));
+    // exactly the survivors walk off; nobody who died comes out
+    const n = Math.max(0, Math.min(alive, this.crowd.max - this.crowd.list.length));
+    if (ac.occupants) ac.occupants.evacuate(n);
     for (let i = 0; i < n; i++) {
       const e = exits[i % exits.length];
       const delay = 2.6 + Math.floor(i / exits.length) * (big ? 1.1 : 1.5) + Math.random() * 0.3;

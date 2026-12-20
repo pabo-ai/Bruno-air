@@ -27,7 +27,8 @@ export class Terrain {
     this.indexCache = new Map();
     this.ready = false;
     this.destroyedTrees = new Set();
-    this.treeGeo = buildTreeGeometries();
+    const tg = buildTreeGeometries();
+    this.treeGeo = tg.hi; this.treeGeoLo = tg.lo;
     this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
     this.worker = new Worker(new URL('./terrainWorker.js', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e) => this._onMessage(e.data);
@@ -215,25 +216,32 @@ export class Terrain {
   }
 
   _buildTrees(t, arr) {
-    const counts = [0, 0, 0];
-    for (let i = 0; i < arr.length; i += 6) counts[arr[i + 3]]++;
+    // trees are split into 2x2 cells per tile so near cells can use the
+    // detailed model (and cast shadows) while far ones stay light
+    const x0 = t.cx - TILE / 2, z0 = t.cz - TILE / 2, H = TILE / 2;
+    const cellOf = (x, z) => Math.min(1, Math.max(0, Math.floor((x - x0) / H))) + 2 * Math.min(1, Math.max(0, Math.floor((z - z0) / H)));
+    const counts = new Array(12).fill(0);
+    for (let i = 0; i < arr.length; i += 6) counts[cellOf(arr[i], arr[i + 2]) * 3 + arr[i + 3]]++;
     const list = [];
     const grid = new Map();
     const meshes = [];
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const col = new THREE.Color();
-    const idx = [0, 0, 0];
-    for (let type = 0; type < 3; type++) {
-      if (!counts[type]) { meshes.push(null); continue; }
-      const im = new THREE.InstancedMesh(this.treeGeo[type], this.treeMat, counts[type]);
-      im.castShadow = true;
+    const idx = new Array(12).fill(0);
+    for (let c = 0; c < 12; c++) {
+      if (!counts[c]) { meshes.push(null); continue; }
+      const type = c % 3, cell = (c / 3) | 0;
+      const im = new THREE.InstancedMesh(this.treeGeoLo[type], this.treeMat, counts[c]);
+      im.castShadow = false;
       im.receiveShadow = false;
+      im.userData = { type, cx: x0 + ((cell % 2) + 0.5) * H, cz: z0 + (((cell / 2) | 0) + 0.5) * H, hi: false };
       meshes.push(im);
     }
     for (let i = 0; i < arr.length; i += 6) {
       const type = arr[i + 3], sc = arr[i + 4];
-      const im = meshes[type];
-      const k = idx[type]++;
+      const c = cellOf(arr[i], arr[i + 2]) * 3 + type;
+      const im = meshes[c];
+      const k = idx[c]++;
       p.set(arr[i], arr[i + 1] - 0.3, arr[i + 2]);
       q.setFromAxisAngle(up, arr[i + 5]);
       const hs = sc * (0.85 + ((i * 7919) % 100) / 400);
@@ -336,8 +344,15 @@ export class Terrain {
         for (let l = 0; l < lod - 1; l++) if (t.meshes[l] && l !== show) { this.group.remove(t.meshes[l]); t.meshes[l].geometry.dispose(); t.meshes[l] = null; }
       } else if (t.shown >= 0) { t.meshes[t.shown].visible = false; t.shown = -1; }
       if (t.treeMeshes) {
-        const vis = Math.hypot(camPos.x - cx, camPos.z - cz) < Q.treeDist + TILE * 0.7 && camPos.y - 0 < 9000;
-        for (const im of t.treeMeshes) if (im) im.visible = vis;
+        const high = camPos.y < 9000;
+        for (const im of t.treeMeshes) if (im) {
+          const u = im.userData;
+          const dc = Math.hypot(camPos.x - u.cx, camPos.z - u.cz);
+          im.visible = high && dc < Q.treeDist + TILE * 0.36;
+          // detailed model and shadows only for the cells around the viewer
+          const hi = im.visible && dc < TILE * 0.36 + 450 && camPos.y < 1500;
+          if (hi !== u.hi) { u.hi = hi; im.geometry = hi ? this.treeGeo[u.type] : this.treeGeoLo[u.type]; im.castShadow = hi; }
+        }
       } else if (d < Q.treeDist && !t.trees && !t.meshes[0]) this._request(t, 0, d);
     }
     this.progress = need ? have / need : 1;
