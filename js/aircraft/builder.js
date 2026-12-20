@@ -39,10 +39,87 @@ function prep(g) {
   return g;
 }
 
+// Cockpit windscreen painted where the pilots actually look out: each texel of
+// the nose is classified by its azimuth / elevation seen from the flight deck,
+// so the panes wrap around the nose like on a real airliner (two front panes,
+// two side panes and the sliding windows each side, with posts between).
+function paintWindscreen(def, g, gp, W, H, z0, z1) {
+  const F = def.model.fuselage, st = F.stations;
+  const E = def.cockpitEye;
+  const ex = 0, ey = E[1], ez = E[2];
+  const R = st.reduce((m, s) => Math.max(m, s[1]), 0);
+  const k = clamp(Math.sqrt(R / 2), 0.85, 1.3); // flight decks grow much less than fuselages
+  const bEye = stationAt(st, ez)[1];
+  const rk = Math.max(k, bEye / 1.6); // glass reaches the cabin walls on wide noses
+  // panes: azimuth range (deg from straight ahead), sill height below the eye (m),
+  // top edge elevation (deg) at both ends, and how far ahead of the eye the glass may reach
+  const panes = [
+    { a0: 2.2, a1: 36, sill: 0.46, t0: 21, t1: 18, reach: 1.75 },
+    { a0: 40, a1: 68, sill: 0.43, t0: 17, t1: 13.5, reach: 1.7 },
+    { a0: 72, a1: 100, sill: 0.4, t0: 12.5, t1: 9, reach: 1.7 },
+  ];
+  const zEnd = Math.min(z1, ez + 4);
+  const r0 = 0, r1 = Math.min(H - 1, Math.ceil(((zEnd - z0) / (z1 - z0)) * H));
+  const img = g.getImageData(0, r0, W, r1 - r0 + 1);
+  const D = img.data;
+  const SS = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+  const inside = (ph, z, S) => {
+    const [a, b, yc] = S || stationAt(st, z);
+    if (a < 0.05) return 0;
+    const si = Math.sin(ph), co = Math.cos(ph);
+    const x = b * Math.sign(si) * Math.pow(Math.abs(si), 0.92), y = yc + a * Math.sign(co) * Math.pow(Math.abs(co), 0.92);
+    const fwd = ez - z;
+    const az = Math.atan2(Math.abs(x - ex), fwd) * 180 / Math.PI;
+    const el = Math.atan2(y - ey, Math.hypot(x - ex, fwd)) * 180 / Math.PI;
+    const hd = Math.hypot(x - ex, fwd);
+    for (const p of panes) {
+      if (az < p.a0 || az > p.a1) continue;
+      const t = (az - p.a0) / (p.a1 - p.a0);
+      const top = p.t0 + (p.t1 - p.t0) * t;
+      const sillY = ey - p.sill * k + 0.04 * k * t;
+      if (y < sillY || el > top || hd > p.reach * rk) continue;
+      // rounded corners (distance to the nearest two edges, in cm-ish units)
+      const dA = Math.min(az - p.a0, p.a1 - az) * hd * 0.0175 / k;
+      const dE = Math.min((y - sillY) / k, (top - el) * hd * 0.0175 / k, (p.reach * rk - hd) / k);
+      const rr = 0.07;
+      if (dA < rr && dE < rr && Math.hypot(rr - dA, rr - dE) > rr) return 0;
+      return 1 + clamp((y - sillY) / (0.9 * k), 0, 1);
+    }
+    return 0;
+  };
+  for (let row = r0; row <= r1; row++) {
+    const zA = z0 + ((row + 0.25) / H) * (z1 - z0), zB = z0 + ((row + 0.75) / H) * (z1 - z0);
+    const sA = stationAt(st, zA), sB = stationAt(st, zB);
+    for (let px = 0; px < W; px++) {
+      const cph = Math.cos(((px + 0.5) / W) * Math.PI * 2);
+      if (cph < -0.75) continue; // belly: never glazed
+      let cov = 0, h = 0;
+      for (const [sx, sy] of SS) {
+        const ph = ((px + sx) / W) * Math.PI * 2;
+        const r = sy < 0.5 ? inside(ph, zA, sA) : inside(ph, zB, sB);
+        if (r) { cov++; h += r - 1; }
+      }
+      if (!cov) continue;
+      const f = cov / 4, hh = h / cov;
+      const o = ((row - r0) * W + px) * 4;
+      // dark tinted glass, a touch lighter (sky reflection) toward the top
+      const cr = 18 + 26 * hh, cg = 24 + 30 * hh, cb = 32 + 38 * hh;
+      D[o] = D[o] * (1 - f) + cr * f; D[o + 1] = D[o + 1] * (1 - f) + cg * f; D[o + 2] = D[o + 2] * (1 - f) + cb * f;
+    }
+  }
+  g.putImageData(img, 0, r0);
+  // glossy, non-metal glass in the roughness/metalness map
+  const w4 = W / 4, h4 = H / 4;
+  gp.fillStyle = 'rgb(0,10,235)';
+  for (let row = 0; row <= Math.ceil(r1 / 4); row++) for (let px = 0; px < w4; px++) {
+    if (inside(((px + 0.5) / w4) * Math.PI * 2, z0 + ((row + 0.5) / h4) * (z1 - z0))) gp.fillRect(px, row, 1, 1);
+  }
+}
+
 // ---------------------------------------------------------------- livery
 function makeLivery(def) {
   const L = def.livery, F = def.model.fuselage;
-  const W = 2048, H = 1024;
+  const W = 2048, H = def.big ? 2048 : 1024; // finer along the length: crisp windows and stripes
   const [c, g] = textures.canvas(W, H);
   const [cp, gp] = textures.canvas(W / 4, H / 4); // roughness(G)/metalness(B)
   const st = F.stations;
@@ -103,30 +180,7 @@ function makeLivery(def) {
       const p1 = phiAt(d, wy + 0.5), p2 = phiAt(d, wy - 1.35);
       for (const [xa, xb] of [[xR(p1), xR(p2)], [xL(p2), xL(p1)]]) g.strokeRect(Math.min(xa, xb), y0 - hh / 2, Math.abs(xb - xa), hh);
     }
-    // cockpit windscreen
-    g.fillStyle = '#12161b'; gp.fillStyle = 'rgb(0,10,235)';
-    const WS = F.windscreen || { z: [-18.05, -16.2], y: [0.45, 1.15] };
-    const wz0 = WS.z[0], wzl = (WS.z[1] - WS.z[0]) / 3, wy0 = WS.y[0] + 0.1, wy1 = WS.y[1];
-    const zc = [[wz0, wz0 + wzl * 1.1], [wz0 + wzl * 1.15, wz0 + wzl * 2.05], [wz0 + wzl * 2.1, WS.z[1]]];
-    zc.forEach(([za, zb], i) => {
-      const ya = wy0 - i * 0.02, yb = wy1 - i * 0.12;
-      for (const side of [1, -1]) {
-        const pts = [[za, ya], [zb, ya + 0.02], [zb, yb], [za, yb + 0.12]].map(([z, y]) => {
-          const p = phiAt(z, y);
-          return [side > 0 ? xR(p) : xL(p), zy(z)];
-        });
-        g.beginPath(); pts.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill();
-        gp.beginPath(); pts.forEach(([x, y], k) => (k ? gp.lineTo(x / 4, y / 4) : gp.moveTo(x / 4, y / 4))); gp.closePath(); gp.fill();
-      }
-    });
-    // centre windscreen pair
-    for (const side of [1, -1]) {
-      const pts = [[wz0 - 0.55, wy0 - 0.1], [wz0 - 0.05, wy0 + 0.03], [wz0 + 0.05, wy1 - 0.1], [wz0 - 0.4, wy1 - 0.23]].map(([z, y]) => {
-        const p = Math.min(phiAt(z, y), 0.95);
-        return [side > 0 ? xR(Math.max(p, 0.04)) : xL(Math.max(p, 0.04)), zy(z)];
-      });
-      g.beginPath(); pts.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill();
-    }
+    paintWindscreen(def, g, gp, W, H, z0, z1);
   }
   // airline name along the upper fuselage
   const topRow = Math.max(...rows);
@@ -134,19 +188,19 @@ function makeLivery(def) {
   const phN = phiAt(-3, nameY);
   g.fillStyle = L.stripe;
   const aMid = stationAt(st, 0)[0], Lf = z1 - z0;
-  const fontPx = F.windows ? Math.round(74 * Math.sqrt(40.5 / Lf)) : 60;
+  const fontPx = Math.round((F.windows ? 74 * Math.sqrt(40.5 / Lf) : 60) * H / 1024);
   g.font = `bold ${fontPx}px "Trebuchet MS", Arial, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const zN = F.windows ? (F.windows.z0 + F.windows.z1) * 0.5 - (F.windows.z1 - F.windows.z0) * 0.12 : -0.2;
-  const nameK = F.windows ? Math.min(2.63 * Math.sqrt(Lf / 40.5), aMid * (aMid < 1.8 ? 0.8 : 1.32), 2.8) * W / (fontPx * 2 * Math.PI * aMid) : (W / (2 * Math.PI * 2)) / (H / Lf) * 0.9;
+  const nameK = F.windows ? Math.min(2.63 * Math.sqrt(Lf / 40.5), aMid * (aMid < 1.8 ? 0.8 : 1.32), 2.8) * W / (fontPx * 2 * Math.PI * aMid) : (W / (2 * Math.PI * 2)) / (H / Lf) * 0.9 * 1024 / H;
   g.save(); g.translate(xR(phN), zy(zN)); g.rotate(-Math.PI / 2); g.scale(1, nameK); g.fillText(L.name, 0, 0); g.restore();
   g.save(); g.translate(xL(phN), zy(zN)); g.rotate(Math.PI / 2); g.scale(1, nameK); g.fillText(L.name, 0, 0); g.restore();
   // registration near the tail
-  g.fillStyle = '#333'; g.font = 'bold 34px Arial, sans-serif';
+  g.fillStyle = '#333'; g.font = `bold ${Math.round(34 * H / 1024)}px Arial, sans-serif`;
   const zr = z1 - (z1 - z0) * 0.2;
   const phr = phiAt(zr, stationAt(st, zr)[2] - 0.1);
-  g.save(); g.translate(xR(phr), zy(zr)); g.rotate(-Math.PI / 2); g.fillText(L.reg, 0, 0); g.restore();
-  g.save(); g.translate(xL(phr), zy(zr)); g.rotate(Math.PI / 2); g.fillText(L.reg, 0, 0); g.restore();
+  g.save(); g.translate(xR(phr), zy(zr)); g.rotate(-Math.PI / 2); g.scale(1, 1024 / H); g.fillText(L.reg, 0, 0); g.restore();
+  g.save(); g.translate(xL(phr), zy(zr)); g.rotate(Math.PI / 2); g.scale(1, 1024 / H); g.fillText(L.reg, 0, 0); g.restore();
   // subtle panel seams around the fuselage
   g.strokeStyle = 'rgba(0,0,0,0.08)'; g.lineWidth = 1.5;
   for (let z = z0 + 2; z < z1; z += 2.6) { g.beginPath(); g.moveTo(0, zy(z)); g.lineTo(W, zy(z)); g.stroke(); }
@@ -447,7 +501,7 @@ function turbofan(E, mats) {
   const pts = prof.map(([r, a]) => new THREE.Vector2(r * R, a * L));
   const shell = new THREE.LatheGeometry(pts, 40).rotateX(Math.PI / 2); // axis now +Z
   const g = new THREE.Group();
-  const shellMesh = new THREE.Mesh(prep(shell), mats.paint);
+  const shellMesh = new THREE.Mesh(prep(shell), mats.paintPlain);
   g.add(shellMesh);
   // inlet lip (polished)
   const lip = new THREE.Mesh(prep(new THREE.TorusGeometry(R * 0.88, R * 0.075, 10, 40)), mats.chrome);
@@ -504,7 +558,7 @@ function propeller(E, mats) {
     const N = E.nacelle, R = N.r, L = N.len;
     const prof = [[0.55, 0], [0.85, 0.05], [1, 0.16], [1.02, 0.4], [0.95, 0.7], [0.7, 0.92], [0.3, 1]];
     const shell = new THREE.LatheGeometry(prof.map(([r, a]) => new THREE.Vector2(r * R, a * L)), 24).rotateX(Math.PI / 2).scale(0.92, 1.12, 1);
-    const sh = new THREE.Mesh(prep(shell), mats.paint);
+    const sh = new THREE.Mesh(prep(shell), mats.paintPlain);
     sh.position.set(0, -0.08, 0.1);
     g.add(sh);
     const intake = new THREE.Mesh(prep(new THREE.BoxGeometry(R * 0.7, R * 0.35, R * 1.2)), mats.dark);

@@ -267,7 +267,7 @@ const MJ900 = {
   flaps: { detents: [0, 0.25, 0.5, 0.75, 1], labels: ['UP', '1', '2', '3', 'FULL'], rate: 0.07 },
   gearTime: 10,
   chase: { dist: 100, height: 20 },
-  cockpitEye: [-0.6, 0.85, -32.7],
+  cockpitEye: [-0.6, 0.4, -34.0],
   sound: { type: 'jet' },
   model: {
     fuselage: {
