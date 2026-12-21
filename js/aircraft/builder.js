@@ -840,11 +840,11 @@ export function buildAircraftModel(def, opts = {}) {
   const big = !!def.big, S = def.scale || 1;
   const liv = makeLivery(def, opts.lite);
   const mats = {
-    paint: new THREE.MeshPhysicalMaterial({ color: 0xf2f3f4, map: liv.map, roughnessMap: liv.pbr, metalnessMap: liv.pbr, roughness: 1, metalness: 1, clearcoat: 0.25, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
-    paintPlain: new THREE.MeshPhysicalMaterial({ color: new THREE.Color(def.livery.base).multiplyScalar(0.95), roughness: 0.4, metalness: 0.05, clearcoat: 0.2, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
+    paint: new THREE.MeshPhysicalMaterial({ color: 0xd9dcdf, map: liv.map, roughnessMap: liv.pbr, metalnessMap: liv.pbr, roughness: 1, metalness: 1, clearcoat: 0.55, clearcoatRoughness: 0.1, vertexColors: true, envMapIntensity: 1 }),
+    paintPlain: new THREE.MeshPhysicalMaterial({ color: new THREE.Color(def.livery.base).multiplyScalar(0.85), roughness: 0.35, metalness: 0.05, clearcoat: 0.5, clearcoatRoughness: 0.1, vertexColors: true, envMapIntensity: 1 }),
     paintAccent: new THREE.MeshStandardMaterial({ color: def.livery.stripe, roughness: 0.35, metalness: 0.1 }),
     wing: new THREE.MeshStandardMaterial({ color: big ? 0xc4c8cd : 0xf0f0ea, roughness: 0.42, metalness: big ? 0.45 : 0.1, roughnessMap: textures.panels(), map: textures.panels(), vertexColors: true }),
-    tail: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: tailTexture(def), roughness: 0.3, metalness: 0.1, clearcoat: 0.25, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
+    tail: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: tailTexture(def), roughness: 0.3, metalness: 0.1, clearcoat: 0.5, clearcoatRoughness: 0.12, vertexColors: true, envMapIntensity: 1 }),
     metal: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.35, metalness: 0.85, vertexColors: true }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.18, metalness: 1.0 }),
     interior: new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide }),
@@ -1287,6 +1287,24 @@ export function buildAircraftModel(def, opts = {}) {
     const area = Math.max(0.2, (sz.x * sz.z + sz.y * sz.z + sz.x * sz.y) * 0.5) / Math.max(1, pts.length);
     probes[id] = { pts, area };
   }
+  // soft baked shading: undersides of the fuselage, wings and nacelles a
+  // little darker, as sky light would leave them, so the shapes read round
+  root.updateMatrixWorld(true);
+  const shadeMats = new Set([mats.paint, mats.paintPlain, mats.tail, mats.wing, mats.metal, mats.nacelle].filter(Boolean));
+  const _n = new V3(), _nm = new THREE.Matrix3(), shaded = new Set();
+  root.traverse((m) => {
+    if (!m.isMesh || m.isInstancedMesh || !shadeMats.has(m.material)) return;
+    const g = m.geometry, C = g.attributes.color, N = g.attributes.normal;
+    if (!C || !N || C.itemSize !== 3 || shaded.has(g)) return;
+    shaded.add(g);
+    _nm.getNormalMatrix(m.matrixWorld);
+    for (let i = 0; i < C.count; i++) {
+      _n.fromBufferAttribute(N, i).applyMatrix3(_nm).normalize();
+      const k = 0.52 + 0.48 * Math.pow(0.5 + 0.5 * _n.y, 0.75);
+      C.setXYZ(i, C.getX(i) * k, C.getY(i) * k, C.getZ(i) * k);
+    }
+    C.needsUpdate = true;
+  });
   // keep original geometry for deformation / replay reset
   for (const p of Object.values(parts)) for (const m of p.meshes) {
     const pos = m.geometry.attributes.position;
