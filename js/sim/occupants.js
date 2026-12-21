@@ -52,6 +52,8 @@ export class Occupants {
     this.crashed = true;
   }
   hullLoss() { this.crashed = true; }
+  // the whole aircraft blew up: nobody on board survives
+  blownUp() { for (const g of this.groups) { g.broken = 1; g.maxS = Math.max(g.maxS, 100); } this.crashed = true; }
   // everyone still alive has left the aircraft: the count no longer changes
   evacuate(n) { this.out = n; }
   // per-second effects of fire and water while people are still inside

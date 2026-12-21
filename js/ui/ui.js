@@ -33,6 +33,7 @@ export class UI {
     $('#bReset').onclick = () => G.respawn();
     $('#bSnap').onclick = () => G.snapWings();
     $('#bFlip').onclick = () => G.flipPlane();
+    $('#bBoom').onclick = () => G.explodePlane();
     $('#bFoot').onclick = () => G.toggleFoot();
     $('#bFull').onclick = () => this.fullscreen();
     $('#bSound').onclick = () => G.toggleSound();
@@ -168,6 +169,7 @@ export class UI {
         ['1 – 6', 'Simulation speed 0.1× – 4×'], ['H', 'Hide HUD'], ['Esc', 'Sandbox menu'],
         ['N', 'Snap the wings off'], ['K', 'Call emergency services'], ['J', 'Evacuate (deploy slides)'], ['U', 'Sound on / off'],
         ['On foot: WASD / Shift / Space', 'Walk / run / jump'], ['On foot: mouse (click to lock)', 'Look, left click fires'], ['Y', 'Flip the aircraft onto its back'],
+      ['0', 'Blow the aircraft up'],
       ['On foot: R / Q / 1 / 2 / 3', 'Reload / swap / rifle / pistol / rocket launcher'], ['On foot: F', 'Climb into a jet or your aircraft'],
         ['Replay: Space', 'Play / pause'], ['Replay: ← / →', 'Scrub 2 s'], ['Replay: ↑ / ↓', 'Playback speed'],
       ];

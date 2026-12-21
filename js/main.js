@@ -536,12 +536,57 @@ class Game {
     // slow at first as the wing digs in and the fuselage starts to lean,
     // then faster as it goes past vertical, like a real roll-over
     fm.flip(Math.PI, 5 + (ac.def.size || 40) / 40, dir, pivot, true);
+    this._flushEvents(ctx);
     // the ruptured wing tank lights up as it rolls
     if (ac._wreckFire) ac._wreckFire(ctx);
     this.audio.crunch && this.audio.crunch(1.4);
     this.audio.tear && this.audio.tear();
     this.rig.shake && this.rig.shake(1.6);
     this.ui.toast('Gear collapsed: it\'s rolling over!', 'bad', 2200);
+  }
+  // sandbox actions change the airframe outside the physics step: turn the
+  // resulting events (parts torn off etc.) into debris right away, because the
+  // next step starts with a clean event list
+  _flushEvents(ctx) {
+    if (!this.ac || !this.ac.fm.events.length) return;
+    this.ac.handleEvents(ctx);
+    this.ac.fm.events.length = 0;
+  }
+  // Sandbox button: the aircraft blows up. A fireball, every section torn
+  // off and thrown outward, the pieces breaking up and burning.
+  explodePlane() {
+    if (this.replayMode || !this.ac || this.loadingWorld || this.foot) return;
+    const ac = this.ac, fm = ac.fm;
+    if (ac._exploded) return;
+    if (this.paused) { this.paused = false; this.ui.setPaused(false); }
+    ac._exploded = true;
+    fm._roll = null;
+    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, scars: this.scars, env: this.env, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
+    const S = ac.S, size = ac.def.size || 30;
+    const c = fm.pos.clone();
+    ac._blast = { center: c.clone(), power: ac.big ? 16 + 4 * Math.sqrt(S) : 12, t: this.simTime };
+    // the fireball: one big blast and several from the tanks and engines
+    this.fx.explosion(c, (ac.big ? 2.0 : 1.2) * Math.sqrt(S) + 0.5, null);
+    for (let i = 0; i < (ac.big ? 3 : 2); i++) {
+      const p = c.clone().add(new THREE.Vector3((Math.random() - 0.5) * size * 0.6, (Math.random() - 0.3) * size * 0.1, (Math.random() - 0.5) * size * 0.6));
+      this.fx.explosion(p, (ac.big ? 1.6 : 0.9) * Math.sqrt(S), null);
+    }
+    this.fx.shards(c, fm.vel, 60, ac.shardColors);
+    // tear everything apart
+    fm._lastImpactSeverity = 32;
+    fm._hullLoss(40);
+    for (const p of Object.values(fm.parts)) if (p.attached && p.parent !== null && Math.random() < 0.85) fm.detach(p.id, 'breakup');
+    for (const e of fm.engines) e.failed = true;
+    for (const sf of fm.surfaces) if (!fm.parts[sf.part] || !fm.parts[sf.part].attached) sf.eff = 0;
+    this._flushEvents(ctx);
+    if (ac.occupants) ac.occupants.blownUp();
+    if (ac._wreckFire) ac._wreckFire(ctx);
+    if (this.scars && fm.tel.agl < 20) this.scars.burn(c.clone().setY(this.env.groundHeight(c.x, c.z)), 14 * S, this.simTime, this.env);
+    this.audio.explosion && this.audio.explosion(2);
+    this.rig.shake && this.rig.shake(2.5);
+    this.world.alarm && this.world.alarm(c, 800);
+    if (this.rig.mode === 'cockpit') this.rig.setMode('chase');
+    this.ui.toast('BOOM!', 'bad', 1800);
   }
   // Sandbox button: both wings break off at the root, fold up and fly away
   snapWings() {
@@ -573,6 +618,7 @@ class Game {
       }
     }
     for (const sf of fm.surfaces) if (!fm.parts[sf.part] || !fm.parts[sf.part].attached) sf.eff = 0;
+    this._flushEvents(ctx);
     this.audio.crunch && this.audio.crunch(1.2);
     this.audio.tear && this.audio.tear();
     this.rig.shake && this.rig.shake(1.4);
@@ -668,6 +714,7 @@ class Game {
         case 'j': this.emergencyAction('evacuate'); break;
         case 'n': this.snapWings(); break;
         case 'y': this.flipPlane(); break;
+        case '0': this.explodePlane(); break;
         case 'u': this.toggleSound(); break;
         case 'Backspace': this.respawn(); break;
         case 'Escape': this.ui.toggleMenu(); break;
@@ -687,7 +734,7 @@ class Game {
         return;
       }
       if (a === 'spoiler' && fm && fm.def.armament) { fm.ctl.spoiler = fm.ctl.spoiler > 0 ? 0 : 1; this.ui.toast('Speed brake ' + (fm.ctl.spoiler ? 'out' : 'in'), 'info', 900); return; }
-      const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r', snapWings: 'n', flip: 'y' };
+      const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r', snapWings: 'n', flip: 'y', explode: '0' };
       if (map[a]) I.emit('key', map[a]);
     });
   }

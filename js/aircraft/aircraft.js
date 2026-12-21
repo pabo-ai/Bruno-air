@@ -325,6 +325,16 @@ export class Aircraft {
     // slight separation impulse so the pieces don't instantly re-collide
     d.vel.add(_v.set((Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2));
     d.w.add(_v.set((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2));
+    // sandbox explosion: everything is thrown outward from the blast and set spinning
+    if (this._blast && ctx.time - this._blast.t < 0.6) {
+      const B = this._blast;
+      _v.subVectors(d.pos, B.center);
+      if (_v.lengthSq() < 0.01) _v.set(Math.random() - 0.5, 0.3, Math.random() - 0.5);
+      _v.normalize();
+      d.vel.addScaledVector(_v, B.power * (0.6 + Math.random() * 0.7));
+      d.vel.y += B.power * (0.35 + Math.random() * 0.4);
+      d.w.add(_v.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3));
+    }
     if (ctx.replay) ctx.replay.event({ t: ctx.time, type: 'detach', parts: e.parts.slice(), debrisId: d.id });
     d.solid = e.parts.every((id) => id.startsWith('eng') || id.startsWith('gear'));
     // wheels come off detached gear and roll away on their own
