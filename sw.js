@@ -1,6 +1,6 @@
 // Offline cache: the whole game is precached on first visit, so it starts
 // without a connection afterwards. Bump VERSION when files change.
-const VERSION = 'bruno-air-v12';
+const VERSION = 'bruno-air-v13';
 const FILES = [
 "./",
 "index.html",
@@ -76,10 +76,12 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === location.origin) {
-    // own files: cache first, fall back to network
-    e.respondWith(caches.match(req, { ignoreSearch: true }).then((r) => r || fetch(req).then((res) => {
-      const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); return res;
-    })));
+    // own files: always try the network first (so updates arrive at once),
+    // and fall back to the offline copy when there is no connection
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req, { ignoreSearch: true })));
   } else if (/fonts\.(googleapis|gstatic)\.com/.test(url.host)) {
     // web fonts: cache when online, serve from cache offline
     e.respondWith(caches.match(req).then((r) => r || fetch(req).then((res) => {

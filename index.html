@@ -285,7 +285,7 @@ body.onfoot #bSnap,body.onfoot #bFlip{display:none}
 <script type="module" src="js/main.js"></script>
 <script>
 // installable web app: offline cache when served from your own site (not inside an embedded frame)
-try { if ('serviceWorker' in navigator && window.top === window.self && /^https:|^http:\/\/localhost/.test(location.href)) addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); } catch (e) {}
+try { if ('serviceWorker' in navigator && window.top === window.self && /^https:|^http:\/\/localhost/.test(location.href)) addEventListener('load', function () { var had = !!navigator.serviceWorker.controller, t0 = Date.now(), done = false; navigator.serviceWorker.addEventListener('controllerchange', function () { if (had && !done && Date.now() - t0 < 30000) { done = true; location.reload(); } }); navigator.serviceWorker.register('sw.js').catch(function () {}); }); } catch (e) {}
 </script>
 </body>
 </html>

@@ -307,7 +307,7 @@ export class FlightModel extends RigidBody {
       const R = this._roll;
       R.t += dt;
       const k = Math.min(1, R.t / R.dur);
-      const target = R.total * (R.ease ? k * k : k);
+      const target = R.total * (R.ease ? Math.pow(k, 2.2) : k);
       const a = target - R.done;
       R.done = target;
       const dq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a * R.dir);
@@ -319,7 +319,7 @@ export class FlightModel extends RigidBody {
       } else this.q.multiply(dq).normalize();
       this.w.z = 0;
       if (k >= 1) {
-        const rate = (R.total / R.dur) * (R.ease ? 2 : 1);
+        const rate = (R.total / R.dur) * (R.ease ? 2.2 : 1);
         this.w.z = R.dir * rate * (R.pivot ? 0.35 : 0.15);
         if (R.pivot) this.vel.y = -2.5;
         this._roll = null;

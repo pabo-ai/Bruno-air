@@ -506,8 +506,8 @@ class Game {
     // roll toward the side that is already low (left if level, like the 2009 MD-11 accident)
     const dir = right.y > 0.02 ? -1 : 1;
     if (!low) {
-      fm.flip(Math.PI, 1.1, dir);
-      this.ui.toast('Rolled inverted', 'info', 1500);
+      fm.flip(Math.PI, 3.2, dir, null, true);
+      this.ui.toast('Rolling inverted…', 'info', 1500);
       return;
     }
     // On the ground: the gear on one side gives way, that wing digs in and
@@ -515,10 +515,6 @@ class Game {
     // it keeps sliding down the runway.
     const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, scars: this.scars, env: this.env, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
     const L = dir > 0 ? 'L' : 'R';
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(fm.q); fwd.y = 0; fwd.normalize();
-    // it happens at landing speed: a plane standing still gets one
-    const gs = Math.hypot(fm.vel.x, fm.vel.z);
-    if (gs < 30) { fm.vel.x = fwd.x * 55; fm.vel.z = fwd.z * 55; }
     for (const g of fm.gears) if (g.id && g.id.includes(L)) {
       g.alive = false; g.contact = false;
       if (g.part.startsWith('gear') && fm.parts[g.part] && fm.parts[g.part].attached) fm.detach(g.part, 'impact');
@@ -537,7 +533,9 @@ class Game {
     const gear = ac.def.gears[1];
     const belly = Math.max(R, gear.attach[1] * -1);
     const pivot = new THREE.Vector3(-dir * R * 0.95, -belly, 0);
-    fm.flip(Math.PI, 2.1 + (ac.def.size || 40) / 90, dir, pivot, true);
+    // slow at first as the wing digs in and the fuselage starts to lean,
+    // then faster as it goes past vertical, like a real roll-over
+    fm.flip(Math.PI, 5 + (ac.def.size || 40) / 40, dir, pivot, true);
     // the ruptured wing tank lights up as it rolls
     if (ac._wreckFire) ac._wreckFire(ctx);
     this.audio.crunch && this.audio.crunch(1.4);
