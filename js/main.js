@@ -498,28 +498,52 @@ class Game {
   // thrown up first so it lands upside down (and the crash physics take over).
   flipPlane() {
     if (this.replayMode || !this.ac || this.loadingWorld || this.foot) return;
-    const fm = this.ac.fm;
+    const ac = this.ac, fm = ac.fm;
     if (fm._roll) return;
     if (this.paused) { this.paused = false; this.ui.setPaused(false); }
-    const low = fm.tel.onGround || fm.tel.agl < 6;
-    const wing = this.ac.def.model.wings[0].stations;
-    const semi = wing[wing.length - 1][0];
-    // pick the roll direction that ends upside down from the current bank
+    const low = fm.tel.onGround || fm.tel.agl < 8;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(fm.q);
-    const dir = right.y > 0 ? -1 : 1;
-    if (low) {
-      const h = semi * 0.42 + 2.5;
-      const vy = Math.sqrt(2 * 9.81 * h);
-      fm.pos.y += 0.5;
-      fm.vel.y = Math.max(fm.vel.y, vy);
-      fm.flip(Math.PI, Math.max(0.8, (vy / 9.81) * 0.9), dir);
-      this.audio && this.audio.explosion && this.audio.explosion(0.25);
-      this.rig.shake && this.rig.shake(0.5);
-    } else {
-      // in the air: a quick aileron-roll to inverted
+    // roll toward the side that is already low (left if level, like the 2009 MD-11 accident)
+    const dir = right.y > 0.02 ? -1 : 1;
+    if (!low) {
       fm.flip(Math.PI, 1.1, dir);
+      this.ui.toast('Rolled inverted', 'info', 1500);
+      return;
     }
-    this.ui.toast(low ? 'Flipped onto its back!' : 'Rolled inverted', 'info', 1500);
+    // On the ground: the gear on one side gives way, that wing digs in and
+    // breaks at the root, and the airliner rolls over it onto its back while
+    // it keeps sliding down the runway.
+    const ctx = { fx: this.fx, debris: this.debris, fragments: this.fragments, scars: this.scars, env: this.env, audio: this.audio, world: this.world, replay: this.replay, camera: this.rig, time: this.simTime };
+    const L = dir > 0 ? 'L' : 'R';
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(fm.q); fwd.y = 0; fwd.normalize();
+    // it happens at landing speed: a plane standing still gets one
+    const gs = Math.hypot(fm.vel.x, fm.vel.z);
+    if (gs < 30) { fm.vel.x = fwd.x * 55; fm.vel.z = fwd.z * 55; }
+    for (const g of fm.gears) if (g.id && g.id.includes(L)) {
+      g.alive = false; g.contact = false;
+      if (g.part.startsWith('gear') && fm.parts[g.part] && fm.parts[g.part].attached) fm.detach(g.part, 'impact');
+    }
+    fm._lastImpactSeverity = 0.6;
+    const wingId = Object.keys(fm.parts).find((id) => id === 'wing' + L + 'I' && fm.parts[id].attached) || Object.keys(fm.parts).find((id) => id === 'wing' + L + 'O' && fm.parts[id].attached);
+    if (wingId) {
+      const bp = ac._breakPoint(wingId);
+      if (bp) ac._tear(wingId, bp, (ac.big ? 1.6 : 0.5) * ac.S, ctx, fm.vel, 'impact');
+      fm.detach(wingId, 'impact');
+      for (const sf of fm.surfaces) if (!fm.parts[sf.part] || !fm.parts[sf.part].attached) sf.eff = 0;
+    }
+    // pivot: the lower edge of the fuselage on the rolling side
+    const st = ac.def.model.fuselage.stations;
+    const R = st.reduce((m, q) => Math.max(m, q[2]), 0);
+    const gear = ac.def.gears[1];
+    const belly = Math.max(R, gear.attach[1] * -1);
+    const pivot = new THREE.Vector3(-dir * R * 0.95, -belly, 0);
+    fm.flip(Math.PI, 2.1 + (ac.def.size || 40) / 90, dir, pivot, true);
+    // the ruptured wing tank lights up as it rolls
+    if (ac._wreckFire) ac._wreckFire(ctx);
+    this.audio.crunch && this.audio.crunch(1.4);
+    this.audio.tear && this.audio.tear();
+    this.rig.shake && this.rig.shake(1.6);
+    this.ui.toast('Gear collapsed: it\'s rolling over!', 'bad', 2200);
   }
   // Sandbox button: both wings break off at the root, fold up and fly away
   snapWings() {

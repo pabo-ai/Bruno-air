@@ -162,7 +162,7 @@ export class FlightModel extends RigidBody {
 
   // ---------------------------------------------------------------- spawn
   // roll onto the back (angle in radians, over dur seconds)
-  flip(angle = Math.PI, dur = 0.9, dir = 1) { this._roll = { left: angle, rate: angle / dur, dir }; }
+  flip(angle = Math.PI, dur = 0.9, dir = 1, pivot = null, ease = false) { this._roll = { total: angle, done: 0, t: 0, dur, dir, pivot, ease }; }
   spawn(position, headingDeg, speed, onGround) {
     this._roll = null;
     this.pos.copy(position);
@@ -301,12 +301,29 @@ export class FlightModel extends RigidBody {
   // ---------------------------------------------------------------- step
   step(dt, env) {
     // sandbox flip: a forced roll about the fuselage axis
+    // (optionally pivoting on a point of the airframe that stays put, e.g. a
+    // wing root dug into the ground, and speeding up like a toppling body)
     if (this._roll) {
-      const R = this._roll, a = Math.min(R.left, R.rate * dt);
-      this.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a * R.dir)).normalize();
+      const R = this._roll;
+      R.t += dt;
+      const k = Math.min(1, R.t / R.dur);
+      const target = R.total * (R.ease ? k * k : k);
+      const a = target - R.done;
+      R.done = target;
+      const dq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a * R.dir);
+      if (R.pivot) {
+        const P = R.pivot.clone().applyQuaternion(this.q).add(this.pos);
+        this.q.multiply(dq).normalize();
+        this.pos.copy(P).sub(R.pivot.clone().applyQuaternion(this.q));
+        if (this.vel.y < 0) this.vel.y = 0;
+      } else this.q.multiply(dq).normalize();
       this.w.z = 0;
-      R.left -= a;
-      if (R.left <= 1e-4) { this.w.z = R.rate * R.dir * 0.15; this._roll = null; }
+      if (k >= 1) {
+        const rate = (R.total / R.dur) * (R.ease ? 2 : 1);
+        this.w.z = R.dir * rate * (R.pivot ? 0.35 : 0.15);
+        if (R.pivot) this.vel.y = -2.5;
+        this._roll = null;
+      }
     }
     this.time += dt;
     this.events.length = 0;
