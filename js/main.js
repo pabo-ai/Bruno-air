@@ -108,7 +108,7 @@ class Game {
     const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
     const c = new EffectComposer(this.renderer, rt);
     c.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.32, 0.55, 0.92);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.22, 0.4, 3.2);
     c.addPass(this.bloom);
     c.addPass(new OutputPass());
     this.composer = c;
@@ -494,6 +494,33 @@ class Game {
     this.ui.setPaused(this.paused);
     if (this.paused && this.rig.mode === 'chase') this.ui.toast('Paused. Drag to look around, press O to orbit and inspect.', 'info', 2500);
   }
+  // Sandbox button: roll the aircraft onto its back. On the ground it is
+  // thrown up first so it lands upside down (and the crash physics take over).
+  flipPlane() {
+    if (this.replayMode || !this.ac || this.loadingWorld || this.foot) return;
+    const fm = this.ac.fm;
+    if (fm._roll) return;
+    if (this.paused) { this.paused = false; this.ui.setPaused(false); }
+    const low = fm.tel.onGround || fm.tel.agl < 6;
+    const wing = this.ac.def.model.wings[0].stations;
+    const semi = wing[wing.length - 1][0];
+    // pick the roll direction that ends upside down from the current bank
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(fm.q);
+    const dir = right.y > 0 ? -1 : 1;
+    if (low) {
+      const h = semi * 0.42 + 2.5;
+      const vy = Math.sqrt(2 * 9.81 * h);
+      fm.pos.y += 0.5;
+      fm.vel.y = Math.max(fm.vel.y, vy);
+      fm.flip(Math.PI, Math.max(0.8, (vy / 9.81) * 0.9), dir);
+      this.audio && this.audio.explosion && this.audio.explosion(0.25);
+      this.rig.shake && this.rig.shake(0.5);
+    } else {
+      // in the air: a quick aileron-roll to inverted
+      fm.flip(Math.PI, 1.1, dir);
+    }
+    this.ui.toast(low ? 'Flipped onto its back!' : 'Rolled inverted', 'info', 1500);
+  }
   // Sandbox button: both wings break off at the root, fold up and fly away
   snapWings() {
     if (this.replayMode || !this.ac || this.loadingWorld) return;
@@ -618,6 +645,7 @@ class Game {
         case 'k': this.emergencyAction('all'); break;
         case 'j': this.emergencyAction('evacuate'); break;
         case 'n': this.snapWings(); break;
+        case 'y': this.flipPlane(); break;
         case 'u': this.toggleSound(); break;
         case 'Backspace': this.respawn(); break;
         case 'Escape': this.ui.toggleMenu(); break;
@@ -637,7 +665,7 @@ class Game {
         return;
       }
       if (a === 'spoiler' && fm && fm.def.armament) { fm.ctl.spoiler = fm.ctl.spoiler > 0 ? 0 : 1; this.ui.toast('Speed brake ' + (fm.ctl.spoiler ? 'out' : 'in'), 'info', 900); return; }
-      const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r', snapWings: 'n' };
+      const map = { gear: 'g', flapsDown: 'f', flapsUp: 'v', spoiler: ' ', camera: 'c', pause: 'p', replay: 'r', snapWings: 'n', flip: 'y' };
       if (map[a]) I.emit('key', map[a]);
     });
   }

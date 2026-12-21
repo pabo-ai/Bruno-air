@@ -161,7 +161,10 @@ export class FlightModel extends RigidBody {
   }
 
   // ---------------------------------------------------------------- spawn
+  // roll onto the back (angle in radians, over dur seconds)
+  flip(angle = Math.PI, dur = 0.9, dir = 1) { this._roll = { left: angle, rate: angle / dur, dir }; }
   spawn(position, headingDeg, speed, onGround) {
+    this._roll = null;
     this.pos.copy(position);
     const h = -headingDeg * DEG;
     this.q.setFromAxisAngle(UP, h);
@@ -297,6 +300,14 @@ export class FlightModel extends RigidBody {
 
   // ---------------------------------------------------------------- step
   step(dt, env) {
+    // sandbox flip: a forced roll about the fuselage axis
+    if (this._roll) {
+      const R = this._roll, a = Math.min(R.left, R.rate * dt);
+      this.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a * R.dir)).normalize();
+      this.w.z = 0;
+      R.left -= a;
+      if (R.left <= 1e-4) { this.w.z = R.rate * R.dir * 0.15; this._roll = null; }
+    }
     this.time += dt;
     this.events.length = 0;
     this._telemetry(env);

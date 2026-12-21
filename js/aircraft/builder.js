@@ -840,11 +840,11 @@ export function buildAircraftModel(def, opts = {}) {
   const big = !!def.big, S = def.scale || 1;
   const liv = makeLivery(def, opts.lite);
   const mats = {
-    paint: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: liv.map, roughnessMap: liv.pbr, metalnessMap: liv.pbr, roughness: 1, metalness: 1, clearcoat: 0.6, clearcoatRoughness: 0.18, vertexColors: true }),
-    paintPlain: new THREE.MeshPhysicalMaterial({ color: def.livery.base, roughness: 0.32, metalness: 0.08, clearcoat: 0.5, clearcoatRoughness: 0.2, vertexColors: true }),
+    paint: new THREE.MeshPhysicalMaterial({ color: 0xf2f3f4, map: liv.map, roughnessMap: liv.pbr, metalnessMap: liv.pbr, roughness: 1, metalness: 1, clearcoat: 0.25, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
+    paintPlain: new THREE.MeshPhysicalMaterial({ color: new THREE.Color(def.livery.base).multiplyScalar(0.95), roughness: 0.4, metalness: 0.05, clearcoat: 0.2, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
     paintAccent: new THREE.MeshStandardMaterial({ color: def.livery.stripe, roughness: 0.35, metalness: 0.1 }),
     wing: new THREE.MeshStandardMaterial({ color: big ? 0xc4c8cd : 0xf0f0ea, roughness: 0.42, metalness: big ? 0.45 : 0.1, roughnessMap: textures.panels(), map: textures.panels(), vertexColors: true }),
-    tail: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: tailTexture(def), roughness: 0.3, metalness: 0.1, clearcoat: 0.5, vertexColors: true }),
+    tail: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: tailTexture(def), roughness: 0.3, metalness: 0.1, clearcoat: 0.25, clearcoatRoughness: 0.35, vertexColors: true, envMapIntensity: 0.6 }),
     metal: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.35, metalness: 0.85, vertexColors: true }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.18, metalness: 1.0 }),
     interior: new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide }),
