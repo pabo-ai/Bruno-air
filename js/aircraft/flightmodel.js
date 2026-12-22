@@ -165,6 +165,8 @@ export class FlightModel extends RigidBody {
   flip(angle = Math.PI, dur = 0.9, dir = 1, pivot = null, ease = false) { this._roll = { total: angle, done: 0, t: 0, dur, dir, pivot, ease }; }
   spawn(position, headingDeg, speed, onGround) {
     this._roll = null;
+    this._sinkPk = 0; this._wetT = undefined; this._hardWater = 0;
+    for (const p of Object.values(this.parts)) { p._dented = false; p._wetHit = undefined; }
     this.pos.copy(position);
     const h = -headingDeg * DEG;
     this.q.setFromAxisAngle(UP, h);
@@ -300,6 +302,7 @@ export class FlightModel extends RigidBody {
 
   // ---------------------------------------------------------------- step
   step(dt, env) {
+    this._sinkPk = Math.max(-this.vel.y, (this._sinkPk || 0) - dt * 4);
     // sandbox flip: a forced roll about the fuselage axis
     // (optionally pivoting on a point of the airframe that stays put, e.g. a
     // wing root dug into the ground, and speeding up like a toppling body)
@@ -651,6 +654,14 @@ export class FlightModel extends RigidBody {
   }
 
   _water(list, dt) {
+    // how it arrived on the water decides how hard the hull is hit: a normal
+    // ditching (sinking a few m/s, nose up) keeps the nose on; a hard one
+    // (sinking fast, or nose down) tears it off
+    if (this._wetT === undefined || this.time - this._wetT > 2) {
+      // the sink rate just before touching (the first probes in can already have slowed it)
+      const vs = Math.max(0, -this.vel.y, this._sinkPk || 0), pitch = this.tel.pitch;
+      this._hardWater = clamp((vs - 6) / 3.5, 0, 1.5) + clamp((-pitch - 2) / 6, 0, 1);
+    }
     this._wetT = this.time;
     const totalProbes = Object.values(this.parts).reduce((n, p) => n + (p.attached && !p.gear ? p.probes.length : 0), 0) || 1;
     const volPer = (this.mass * 1.6 / 1025) / totalProbes; // float volume share
@@ -686,9 +697,30 @@ export class FlightModel extends RigidBody {
     this._float(floatK, dt);
     if (worst) {
       const { w, s, vt } = worst;
+      // A controlled ditching (sinking a few m/s, skimming in) dents the
+      // skin but keeps the airframe in one piece; only a hard arrival on the
+      // water, or ploughing in deep at speed, tears sections off.
+      // (a slap is one blow: a part only takes impact damage again a moment later)
       let dmg = 0;
-      if (s > 6) dmg += Math.pow(s - 6, 1.5) * 1.3 * w.part.fragility;
-      if (vt > 45 && w.depth > 0.3) dmg += (vt - 45) * dt * 1.2 * w.part.fragility;
+      const P = w.part, fresh = this.time - (P._wetHit ?? -1) > 0.35;
+      if (fresh && s > 4) {
+        P._wetHit = this.time;
+        if (s > 8.5) dmg += Math.pow(s - 8.5, 1.8) * 1.5 * P.fragility;
+        else dmg += (s - 4) * 0.4 * P.fragility;
+      }
+      if (vt > 60 && w.depth > 1.2) dmg += (vt - 60) * dt * 0.8 * P.fragility;
+      if (P.id === 'nose' || P.id === 'cabinF') {
+        const hw = this._hardWater || 0;
+        dmg *= 0.3 + 3 * hw;
+        if (P.id === 'nose' && P.attached) {
+          if (hw >= 1 && fresh && s > 3.5) dmg = Math.max(dmg, P.health + 1);
+          else {
+            // a normal ditching: the nose is dented and damaged, but stays on
+            if (fresh && s > 2.5 && !P._dented) { P._dented = true; dmg = Math.max(dmg, P.maxHealth * 0.35 * Math.min(1, (s - 2.5) / 4)); }
+            dmg = Math.min(dmg, Math.max(0, P.health - P.maxHealth * 0.1));
+          }
+        }
+      }
       this.damagePart(w.part.id, dmg, w.r, new V3(0, 1, 0), s, vt, 'water', w.P);
       if (s > 2 || vt > 8) this.events.push({ type: 'splash', pos: w.P, s, vt, n: list.length });
     }
