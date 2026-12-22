@@ -464,7 +464,13 @@ class Game {
     const E = this.emergency, ac = this.ac;
     const at = ac.group.position.clone();
     if (a === 'all') E.dispatchAll(at, { big: ac.big });
-    else if (a === 'evacuate') { if (!E.evacuate(ac)) this.ui.toast(ac.fm.tel.gs > 1.5 ? 'The aircraft must be stopped to evacuate' : 'Evacuation not possible here', 'warn'); }
+    else if (a === 'evacuate' || a === 'evacuateWater') {
+      // on the water the slide-rafts come out instead of slides
+      const wet = ac._inWater();
+      if (a === 'evacuateWater' && !wet) { this.ui.toast('The aircraft is not on the water', 'warn'); return; }
+      const ok = wet ? E.evacuateWater(ac) : E.evacuate(ac);
+      if (!ok) this.ui.toast(E._evacuated ? 'Already evacuated' : ac.fm.tel.gs > (wet ? 4 : 1.5) ? 'The aircraft must be stopped to evacuate' : 'Evacuation not possible here', 'warn');
+    }
     else if (a === 'clear') E.clearScene();
     else E.dispatchOne(a, at);
   }
@@ -809,7 +815,7 @@ class Game {
     if (E._evacuated && !this._evacT) this._evacT = this.simTime;
     if (!E._evacuated) this._evacT = 0;
     const evacuated = !!this._evacT && this.simTime - this._evacT > 30;
-    O.step(dt, { burning, inWater: ac._inWater(), evacuated });
+    O.step(dt, { burning, inWater: ac._inWater() ? ac.fm.flood : 0, evacuated });
     this._paxClock = (this._paxClock || 0) + dt;
     if (this._paxClock > 0.25 || this._paxShown === undefined) {
       this._paxClock = 0;

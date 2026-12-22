@@ -651,8 +651,13 @@ export class FlightModel extends RigidBody {
   }
 
   _water(list, dt) {
+    this._wetT = this.time;
     const totalProbes = Object.values(this.parts).reduce((n, p) => n + (p.attached && !p.gear ? p.probes.length : 0), 0) || 1;
     const volPer = (this.mass * 1.6 / 1025) / totalProbes; // float volume share
+    // once it has slowed down on the water the hull simply floats: a calm,
+    // damped float at its waterline instead of the probe forces (see below)
+    const gsW = Math.hypot(this.vel.x, this.vel.z);
+    const floatK = clamp((26 - gsW) / 14, 0, 1) * (1 - this.flood);
     const pv = new V3(), F = new V3(), n = UP;
     let worst = null;
     for (const w of list) {
@@ -662,7 +667,7 @@ export class FlightModel extends RigidBody {
       const vt = Math.hypot(pv.x, pv.z);
       const A = w.part.probeArea;
       const sub = Math.min(1, d / 0.6);
-      F.set(0, 1025 * G * volPer * Math.min(1, d / 1.2) * (1 - this.flood), 0);
+      F.set(0, 1025 * G * volPer * Math.min(1, d / 1.2) * (1 - this.flood) * (1 - floatK), 0);
       const cn = vn < 0 ? 0.9 : 0.25;
       F.y += -0.5 * 1025 * A * cn * vn * Math.abs(vn) * sub;
       F.x += -0.5 * 1025 * A * 0.05 * pv.x * vt * sub;
@@ -678,6 +683,7 @@ export class FlightModel extends RigidBody {
       if (!worst || s + vt * 0.1 > worst.s + worst.vt * 0.1) worst = { w, s, vt };
     }
     this._probeContact = true;
+    this._float(floatK, dt);
     if (worst) {
       const { w, s, vt } = worst;
       let dmg = 0;
@@ -689,8 +695,42 @@ export class FlightModel extends RigidBody {
     // flooding once the hull is damaged
     const hull = this.parts.center;
     const dmgFrac = 1 - hull.health / hull.maxHealth;
-    this.flood = Math.min(0.95, this.flood + dt * (0.002 + dmgFrac * 0.02) * (this.tel.gs < 15 ? 1 : 0.2));
+    this.flood = Math.min(0.95, this.flood + dt * (0.0005 + dmgFrac * 0.006) * (this.tel.gs < 15 ? 1 : 0.2));
     for (const e of this.engines) if (e.alive && !e.failed && this.toWorldPoint(e.pos, _f).y < (this._wl || 0) + 0.3) { e.failed = true; this.events.push({ type: 'engineFail', engine: this.engines.indexOf(e), reason: 'water' }); }
+  }
+
+  // Floating: hold the fuselage at its waterline with a well damped spring,
+  // ease it level (the cabin floats upright, low on the water), and let the
+  // water slow any spin. As it floods it settles lower.
+  _float(k, dt) {
+    if (this._R === undefined) {
+      const st = this.def.model.fuselage.stations;
+      this._R = st.reduce((m, q) => Math.max(m, q[2]), 0);
+    }
+    const wl = this._wl || 0;
+    const target = wl + this._R * (0.55 - 1.1 * this.flood);
+    const err = target - this.pos.y;
+    // gravity carried by the float, plus spring and damping
+    if (k > 0) {
+      const ay = (G + 3 * err - 3.2 * this.vel.y) * k;
+      this.vel.y += ay * dt;
+      if (this.vel.y > 1.5) this.vel.y += (1.5 - this.vel.y) * Math.min(1, dt * 8 * k);
+    }
+    // the water resists rolling over even while it is still skimming fast
+    const kr = Math.max(k, 0.6);
+    // upright and level (unless it ended up on its back: then it floats that way)
+    const up = _f.set(0, 1, 0).applyQuaternion(this.q);
+    if (up.y > -0.2) {
+      const axis = new V3().crossVectors(up, UP); // world
+      const qi = this.q.clone().invert();
+      axis.applyQuaternion(qi);
+      this.w.addScaledVector(axis, 1.6 * kr * dt);
+    }
+    // water damping of rotation and drift
+    const damp = Math.min(1, 2.2 * kr * dt);
+    this.w.multiplyScalar(1 - damp);
+    const dh = Math.min(1, 0.25 * k * dt);
+    this.vel.x *= 1 - dh; this.vel.z *= 1 - dh;
   }
 
   _treeHit(part, r, o, P, dt) {

@@ -13,7 +13,8 @@ const CLOTHES = ['#2b4f8a', '#8a2b2b', '#3b6b3b', '#c9a227', '#555', '#e6e6e6', 
 const SKIN = ['#c68e6a', '#8d5a3b', '#e0b896', '#a8714f', '#5c3a24', '#f0c8a8'];
 
 export class CityLife {
-  constructor(scene, map, city, combat, quality) {
+  constructor(scene, map, city, combat, quality, isWater) {
+    this.isWater = isWater || (() => false);
     this.scene = scene;
     this.G = city.grid;
     this.combat = combat;
@@ -62,10 +63,16 @@ export class CityLife {
       o.fixed = (Math.round(fa / G.block + (rnd() * 2 - 1) * o.R / G.block - 0.5) + 0.5) * G.block;
       o.s = fs + (rnd() * 2 - 1) * o.R;
       o.dir = rnd() < 0.5 ? 1 : -1;
-      if (Math.hypot(o.fixed, o.s) < G.c.r * 0.88) break;
+      if (Math.hypot(o.fixed, o.s) < G.c.r * 0.88 && !this._wet(o)) break;
     }
     o.last = Math.floor(o.s / G.block - 0.5);
     return o;
+  }
+  // is this mover's spot on the water? (the street grid runs out over the bay)
+  _wet(o) {
+    const G = this.G;
+    const lx = o.axis === 0 ? o.s : o.fixed, lz = o.axis === 0 ? o.fixed : o.s;
+    return this.isWater(G.c.x + lx * G.ca - lz * G.sa, G.c.z + lx * G.sa + lz * G.ca);
   }
   _far(o) {
     const F = this.focus;
@@ -86,6 +93,9 @@ export class CityLife {
   _advance(o, dist) {
     const G = this.G, rnd = this.rnd;
     o.s += o.dir * dist;
+    // the street ends at the water: turn back
+    o.wd = (o.wd || 0) + dist;
+    if (o.wd > 6) { o.wd = 0; if (this._wet(o)) { o.s -= o.dir * 6; o.dir = -o.dir; return; } }
     // crossed an intersection?
     const cell = Math.floor(o.s / G.block - 0.5);
     if (cell !== o.last) {

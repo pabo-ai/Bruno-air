@@ -39,6 +39,7 @@ export class Emergency {
     this.crowd = new Crowd(scene, 640);
     this.vehicles = [];
     this.slides = [];
+    this.rafts = [];
     this.incident = null;
     this.time = 0;
     this.autoDispatch = true;
@@ -91,10 +92,13 @@ export class Emergency {
     }
     for (const s of this.slides) this.scene.remove(s.mesh);
     this.slides = [];
+    for (const r of this.rafts) this.scene.remove(r.mesh);
+    this.rafts = [];
     this.crowd.clear();
     this.incident = null;
     this.time = 0;
     this._evacuated = false;
+    this._evacWait = 0; this._evacWaitW = 0;
     this._standby = false;
   }
 
@@ -305,6 +309,147 @@ export class Emergency {
     return true;
   }
 
+  // ---------------------------------------------------------------- water evacuation
+  // Ditched: the slide-rafts inflate at the doors, the survivors climb in and
+  // sit down, and the rafts drift clear of the aircraft while boats come out.
+  evacuateWater(ac) {
+    if (this._evacuated) return false;
+    const fm = ac.fm, def = ac.def, big = ac.big;
+    if (!ac._inWater() || fm.tel.gs > 4) return false;
+    this._evacuated = true;
+    if (!this.incident) this.dispatchAll(ac.group.position, { big });
+    ac.sync();
+    ac.model.root.updateWorldMatrix(true, false);
+    const M = ac.model.root.matrixWorld;
+    const wl = this._waterLevel(ac.group.position);
+    const F = def.model.fuselage, st = F.stations;
+    const R = st.reduce((m, q) => Math.max(m, q[2]), 0);
+    const doors = [];
+    const sideOf = (sx) => { const v = new THREE.Vector3(sx, 0, 0).transformDirection(M); v.y = 0; return v.normalize(); };
+    if (big && F.doors) {
+      const deck = F.windows ? ((F.windows.rows || [F.windows.y])[0]) : 0.4;
+      for (const z of F.doors) {
+        const sec = F.sections.find((x) => z >= x.z0 && z < x.z1);
+        if (sec && fm.parts[sec.part] && !fm.parts[sec.part].attached) continue;
+        for (const sx of [-1, 1]) {
+          const a = new THREE.Vector3(sx * R * 0.95, deck - 1.27, z).applyMatrix4(M);
+          if (a.y < wl - 0.4) continue; // that door is under water
+          doors.push({ a, side: sideOf(sx) });
+        }
+      }
+    }
+    if (!doors.length) {
+      // small aircraft (or no usable door): out over the side
+      for (const sx of [-1, 1]) doors.push({ a: new THREE.Vector3(sx * R, R * 0.2, 0).applyMatrix4(M), side: sideOf(sx) });
+    }
+    const alive = ac.occupants ? ac.occupants.alive : (big ? 90 : 2);
+    const n = Math.max(0, Math.min(alive, this.crowd.max - this.crowd.list.length));
+    if (ac.occupants) ac.occupants.evacuate(n);
+    if (!n) return true;
+    // no more rafts than needed, and no raft for fewer than a handful
+    const use = Math.max(1, Math.min(doors.length, Math.ceil(n / 6)));
+    const chosen = [];
+    for (let i = 0; i < use; i++) chosen.push(doors[use === 1 ? 0 : Math.round((i * (doors.length - 1)) / (use - 1))]);
+    // a raft holds up to ~55; the rest wait standing on the wings, as on the Hudson
+    const raftCap = big ? 55 : 8;
+    const wingSpots = this._wingSpots(ac, R);
+    let onWing = Math.max(0, Math.min(wingSpots.length, n - use * raftCap));
+    const per = Math.ceil((n - onWing) / use);
+    const rafts = chosen.map((d, i) => this._raft(d.a, d.side, per, wl, this.time + 0.5 + i * 0.15));
+    this._wingAc = ac;
+    for (let i = 0; i < onWing; i++) {
+      const spot = wingSpots[i];
+      const p = this.crowd.add({
+        role: 'pax', x: 0, y: 0, z: 0, yaw: 0, phase: Math.random() * 6, pose: 'walk', visible: false,
+        torso: pick(CLOTHES), legs: pick(['#1f2a44', '#333', '#5a4a3a', '#2a3a5a', '#6a6a6a']), skin: pick(SKIN), hat: null,
+        t0: this.time + 3 + i * 0.35 + Math.random() * 0.3, stage: 'wing', spot, walkT: 0, wave: Math.random() < 0.3, track: [], lastRec: -1,
+      });
+      if (!p) { onWing = i; break; }
+    }
+    for (let i = 0; i < n - onWing; i++) {
+      const r = rafts[i % use], seat = Math.floor(i / use);
+      const delay = 2.4 + seat * (big ? 0.9 : 1.4) + Math.random() * 0.3;
+      const p = this.crowd.add({
+        role: 'pax', x: r.door.x, y: r.door.y, z: r.door.z, yaw: 0, phase: Math.random() * 6, pose: 'sit', visible: false,
+        torso: pick(CLOTHES), legs: pick(['#1f2a44', '#333', '#5a4a3a', '#2a3a5a', '#6a6a6a']), skin: pick(SKIN), hat: null,
+        t0: this.time + delay, raft: r, seat: r.seats[seat % r.seats.length], stage: 'board', hopT: 0, track: [], lastRec: -1,
+      });
+      if (!p) break;
+    }
+    this._say(big ? 'Evacuate! Slide-rafts deployed.' : 'Occupants are climbing out onto the water');
+    this.audio && this.audio.evacuate();
+    return true;
+  }
+
+  // places to stand on top of the wings (design frame), filled from the root outward
+  _wingSpots(ac, R) {
+    const fm = ac.fm, spots = [];
+    for (const w of ac.def.model.wings) {
+      for (const sx of [-1, 1]) {
+        const L = sx < 0 ? 'L' : 'R';
+        if (!fm.parts['wing' + L + 'I'] || !fm.parts['wing' + L + 'I'].attached) continue;
+        const st = w.stations, semi = st[st.length - 1][0];
+        for (let span = R + 1.2; span < semi * 0.62; span += 0.85) {
+          let i = 1; while (i < st.length - 1 && span > st[i][0]) i++;
+          const k = (span - st[i - 1][0]) / (st[i][0] - st[i - 1][0]);
+          const zle = st[i - 1][1] + (st[i][1] - st[i - 1][1]) * k, ch = st[i - 1][2] + (st[i][2] - st[i - 1][2]) * k;
+          const T = w.thick, th = Array.isArray(T) ? T[i - 1] + (T[i] - T[i - 1]) * k : (T || 0.1);
+          const y = (w.y0 || 0) + span * Math.tan(w.dihedral || 0) + th * ch * 0.5;
+          for (const f of [0.3, 0.55]) if (ch > 1.6) spots.push({ p: new THREE.Vector3(sx * span, y, zle + ch * f), sx, d: span });
+        }
+      }
+      break; // main wing only
+    }
+    spots.sort((a, b) => a.d - b.d);
+    return spots;
+  }
+  // an inflatable raft beside a door: yellow tubes, grey floor, seats in rows
+  _raft(door, side, cap, wl, t0) {
+    const cols = Math.max(2, Math.ceil(Math.sqrt(cap * 1.6))), rows = Math.max(2, Math.ceil(cap / cols));
+    const W = rows * 0.62 + 1.3, L = cols * 0.62 + 1.3; // across x (away from the aircraft), along z
+    const g = new THREE.Group();
+    const tube = new THREE.MeshStandardMaterial({ color: 0xf2a51b, roughness: 0.6 });
+    const floor = new THREE.MeshStandardMaterial({ color: 0x4d4f52, roughness: 0.8 });
+    const r = 0.3;
+    const fl = new THREE.Mesh(new THREE.BoxGeometry(W - 0.2, 0.12, L - 0.2), floor); fl.position.y = 0.02; g.add(fl);
+    for (const [len, x, z, rot] of [[L, -W / 2 + r, 0, 0], [L, W / 2 - r, 0, 0], [W, 0, -L / 2 + r, 1], [W, 0, L / 2 - r, 1]]) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len - 2 * r, 12), tube);
+      if (rot) m.rotation.z = Math.PI / 2; else m.rotation.x = Math.PI / 2;
+      m.position.set(x, r * 0.8, z); g.add(m);
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const c = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), tube); c.position.set(sx * (W / 2 - r), r * 0.8, sz * (L / 2 - r)); g.add(c); }
+    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    const yaw = Math.atan2(-side.z, side.x); // local +x points away from the aircraft
+    const pos = door.clone().addScaledVector(side, W / 2 + 0.8);
+    pos.y = wl;
+    g.position.copy(pos); g.rotation.y = yaw; g.scale.setScalar(0.01); g.visible = false;
+    this.scene.add(g);
+    const seats = [];
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) seats.push([(i - (rows - 1) / 2) * 0.62, (j - (cols - 1) / 2) * 0.62]);
+    // fill from the middle outward so a part-full raft looks right
+    seats.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+    const raft = { mesh: g, pos, yaw, side: side.clone(), wl, t0, door: door.clone(), seats, ph: Math.random() * 6, drift: 0, cap };
+    this.rafts.push(raft);
+    return raft;
+  }
+  _raftPoint(r, sx, sz, h, out) {
+    const c = Math.cos(r.yaw), s = Math.sin(r.yaw);
+    return out.set(r.pos.x + sx * c + sz * s, r.pos.y + h, r.pos.z - sx * s + sz * c);
+  }
+  _updateRafts(dt) {
+    for (const r of this.rafts) {
+      const k = clamp((this.time - r.t0) / 1.5, 0, 1);
+      r.mesh.visible = this.time >= r.t0;
+      r.mesh.scale.set(1, Math.max(0.01, k), Math.max(0.05, k));
+      r.mesh.scale.x = Math.max(0.05, k);
+      // once everyone is in (about), paddle clear of the aircraft for a while
+      if (this.time - r.t0 > 4 + r.cap * 1.1 && r.drift < 40) { const d = Math.min(dt * 0.6, 40 - r.drift); r.drift += d; r.pos.addScaledVector(r.side, d); }
+      r.pos.y = r.wl + 0.05 + Math.sin(this.time * 1.3 + r.ph) * 0.07;
+      r.mesh.position.copy(r.pos);
+      r.mesh.rotation.set(Math.sin(this.time * 1.1 + r.ph) * 0.03, r.yaw, Math.sin(this.time * 0.9 + r.ph * 2) * 0.03);
+    }
+  }
+
   _slide(e) {
     const L = e.a.distanceTo(e.b);
     const g = new THREE.Group();
@@ -368,11 +513,17 @@ export class Emergency {
         this._evacWait = (this._evacWait || 0) + dt;
         if (this._evacWait > 2.5) this.evacuate(ac);
       }
+      // ditched and floating: into the rafts
+      if (this.autoEvacuate && !this._evacuated && ac._inWater() && t.gs < 3 && !fm.destroyed) {
+        this._evacWaitW = (this._evacWaitW || 0) + dt;
+        if (this._evacWaitW > 4) this.evacuateWater(ac);
+      }
       if (this._standby && !this.incident && t.onGround && t.gs < 8) this.dispatchAll(ac.group.position, { big: ac.big });
     }
     // fires the crews can see
     this._fires = this.fx.emitters.filter((e) => e.kind === 'fire' && e.lastPos && e.intensity > 0.04 && !e.out);
     for (const v of this.vehicles) this._updateVehicle(v, dt);
+    this._updateRafts(dt);
     for (const p of this.crowd.list) this._updatePerson(p, dt);
     for (const s of this.slides) {
       const k = clamp((this.time - s.t0) / 2.5, 0, 1);
@@ -548,6 +699,43 @@ export class Emergency {
     p.visible = true;
     const I = this.incident;
     if (p.role === 'pax') {
+      if (p.stage === 'wing' || p.stage === 'onwing') {
+        // out of the overwing exit and along the wing, standing (some waving)
+        const ac = this._wingAc;
+        if (!ac) return;
+        const M = ac.model.root.matrixWorld;
+        const to = _w.copy(p.spot.p).applyMatrix4(M);
+        if (p.stage === 'wing') {
+          if (p.walkT === 0) { const from = new THREE.Vector3(p.spot.sx * 1.5, p.spot.p.y + 0.3, p.spot.p.z).applyMatrix4(M); p.fx = from.x; p.fy = from.y; p.fz = from.z; }
+          p.walkT += dt / 2.2;
+          const k = Math.min(1, p.walkT);
+          p.x = p.fx + (to.x - p.fx) * k; p.y = p.fy + (to.y - p.fy) * k; p.z = p.fz + (to.z - p.fz) * k;
+          p.yaw = Math.atan2(-(to.x - p.fx), -(to.z - p.fz));
+          p.pose = 'walk'; p.phase += dt * 6;
+          if (k >= 1) { p.stage = 'onwing'; p.pose = p.wave ? 'wave' : 'idle'; }
+          return;
+        }
+        p.x = to.x; p.y = to.y; p.z = to.z;
+        if (p.pose === 'wave') p.phase += dt * 3;
+        return;
+      }
+      if (p.stage === 'board' || p.stage === 'raft') {
+        const r = p.raft;
+        const seat = this._raftPoint(r, p.seat[0], p.seat[1], 0.3, _v);
+        p.pose = 'sit';
+        p.yaw = Math.atan2(p.seat[0] * Math.cos(r.yaw) + p.seat[1] * Math.sin(r.yaw), -p.seat[0] * Math.sin(r.yaw) + p.seat[1] * Math.cos(r.yaw));
+        if (p.stage === 'board') {
+          // a short hop from the door sill down into the raft
+          p.hopT += dt / 1.1;
+          const k = Math.min(1, p.hopT);
+          p.x = r.door.x + (seat.x - r.door.x) * k; p.z = r.door.z + (seat.z - r.door.z) * k;
+          p.y = r.door.y + (seat.y - r.door.y) * k + Math.sin(k * Math.PI) * 0.6;
+          if (k >= 1) p.stage = 'raft';
+          return;
+        }
+        p.x = seat.x; p.y = seat.y; p.z = seat.z;
+        return;
+      }
       if (p.stage === 'wait') { p.stage = p.exit.noSlide ? 'run' : 'slide'; p.slideT = 0; }
       if (p.stage === 'slide') {
         p.slideT += dt / 1.5;
@@ -713,6 +901,7 @@ export class Emergency {
   dispose() {
     for (const v of this.vehicles) this.scene.remove(v.group);
     for (const s of this.slides) this.scene.remove(s.mesh);
+    for (const r of this.rafts) this.scene.remove(r.mesh);
     this.crowd.dispose(this.scene);
   }
 }

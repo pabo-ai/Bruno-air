@@ -256,7 +256,7 @@ export class Aircraft {
     if (fm.destroyed && !this.wreckFires && fm.tel.gs < 25 && fm.tel.onGround && fm.fuel > 50 && !this._inWater()) this._wreckFire(ctx);
   }
 
-  _inWater() { return this.fm._wl !== undefined && this.fm.pos.y < (this.fm._wl || 0) + 2 && this.fm.flood > 0.01; }
+  _inWater() { const fm = this.fm; return fm._wetT !== undefined && fm.time - fm._wetT < 1.5 && fm.pos.y < (fm._wl || 0) + 6; }
 
   _attachedPoint(designPt) {
     return (out) => {

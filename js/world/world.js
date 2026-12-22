@@ -33,7 +33,7 @@ export class World {
     this.base = new MilitaryBase(scene, map, this.obstacles, this.combat, quality);
     this.parked = new ParkedPlanes(scene, map, this.combat, this.obstacles);
     this.parked.world = this;
-    this.life = new CityLife(scene, map, this.city, this.combat, quality);
+    this.life = new CityLife(scene, map, this.city, this.combat, quality, (x, z) => { const f = this.terrain.fn; return f.height(x, z) < f.waterLevel(x, z) + 0.3; });
     this.fragments = null;
     this.wind = new WindField(map.seed + 4);
     this.hours = 10;

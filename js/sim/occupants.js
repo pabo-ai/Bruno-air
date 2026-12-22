@@ -62,7 +62,8 @@ export class Occupants {
     const k = evacuated ? 0.15 : 1;
     for (const g of this.groups) {
       if (burning) g.fire = Math.min(0.7, g.fire + dt * 0.004 * k);
-      if (inWater) g.water = Math.min(0.6, g.water + dt * 0.003 * k);
+      // in the water people are only at risk once the cabin floods (inWater = flooding 0..1)
+      if (inWater) g.water = Math.min(0.6, g.water + dt * 0.03 * Math.max(0, inWater - 0.2) * k);
     }
   }
   static impactLoss(s) {
