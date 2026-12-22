@@ -294,10 +294,13 @@ export class Fragments {
         }
       }
       if (wet) {
-        // light pieces bob on the surface, heavy ones sink slowly
+        // light pieces bob on the surface, heavy ones sink slowly; the water
+        // stops them quickly and never throws them back up
         f.force.y += f.mass * 9.81 * (f.mass < 30 ? 1.15 : 0.7);
-        f.vel.multiplyScalar(Math.max(0, 1 - h * 2.5));
-        f.w.multiplyScalar(Math.max(0, 1 - h * 3));
+        const v = f.vel.length();
+        f.vel.multiplyScalar(Math.max(0, 1 - h * (2.5 + 0.12 * v)));
+        if (f.vel.y > 0.5) f.vel.y = 0.5;
+        f.w.multiplyScalar(Math.max(0, 1 - h * 4));
       }
       if (contacts && contacts.length) solveContacts(f, contacts, h, 3);
       f.integrate(h);

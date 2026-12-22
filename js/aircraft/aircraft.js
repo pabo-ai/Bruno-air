@@ -164,10 +164,13 @@ export class Aircraft {
           const seed = this.deformSeed++;
           this.deformPart(e.part, e.r, dir, amount, radius, seed, soot);
           if (replay) replay.event({ t: time, type: 'deform', target: 'ac', part: e.part, point: e.r.toArray(), dir: dir.toArray(), amount, radius, seed, soot });
-          if (e.strong) { this._crashDetail(e.part, e.r, dir, e.s, ctx, fm.vel, null); this.occupants.impact(e.part, e.s); }
+          // on water nothing is ripped off and flung away by the touch itself:
+          // the water just loads and dents the skin
+          const wet = e.surface === 'water';
+          if (e.strong) { if (!wet) this._crashDetail(e.part, e.r, dir, e.s, ctx, fm.vel, null); this.occupants.impact(e.part, e.s); }
           if (e.strong) {
             fx.impact(e.pos, e.n, e.s, e.vt, e.surface, fm.vel);
-            if (e.s > 6) {
+            if (e.s > 6 && !wet) {
               const n = Math.min(16, Math.round(e.s / 3));
               fx.shards(e.pos, fm.vel, n, this.shardColors);
               if (replay) replay.event({ t: time, type: 'fx', kind: 'shards', pos: e.pos.toArray(), n, colors: this.shardColors, vel: fm.vel.toArray() });
@@ -341,8 +344,11 @@ export class Aircraft {
     this._releaseWheels(e.parts, d, ctx);
     const thr = this.big ? 24 : 16;
     const fuselage = e.parts.some((id) => id.startsWith('cabin') || id === 'tail' || id === 'nose' || id === 'center');
+    // torn off by the water: the piece stays whole and floats (water does not shatter it into flying bits)
+    const wet = e.reason === 'water' || (this._inWater() && !this._blast);
+    if (wet) { d.vel.multiplyScalar(0.6); if (d.vel.y > 0) d.vel.y *= 0.2; d.w.multiplyScalar(0.4); }
     // fuselage sections usually stay as big hollow tubes (like the real thing) unless the hit is extreme
-    if (!d.solid && e.severity > thr * (fuselage && e.parts.length <= 2 ? 1.8 : 1)) this.shatterDebris(d, ctx, e.severity, e.pos);
+    if (!wet && !d.solid && e.severity > thr * (fuselage && e.parts.length <= 2 ? 1.8 : 1)) this.shatterDebris(d, ctx, e.severity, e.pos);
     else if (fuselage && ctx.fragments) {
       // an open fuselage end spills some of the cabin
       const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(this.fm.q);

@@ -774,7 +774,7 @@ export class FlightModel extends RigidBody {
       if (part.parent === null) {
         if (!this.destroyed) this._hullLoss(s);
         part.health = 0;
-      } else this.detach(id, 'damage');
+      } else this.detach(id, surface === 'water' ? 'water' : 'damage');
     }
   }
   // the airframe fails: engines out, lift spoiled, the fuselage breaks into sections

@@ -78,9 +78,15 @@ export class Debris extends RigidBody {
           if (d > 0) {
             water++;
             this.pointVelocity(r, _a);
+            // water is ~800x denser than air: a piece that goes in is stopped
+            // hard and then floats (or slowly sinks), it does not skip back out
+            const sub = Math.min(1, d / Math.max(0.3, this.radius * 0.35));
+            const per = this.mass / this.probes.length;
             const vol = (this.mass * 1.3 / 1000) / this.probes.length * (1 - this.flood);
-            const cd = (this.mass / this.probes.length) * 1.2;
-            const F = _b.set(-_a.x * cd, 1000 * 9.81 * vol * Math.min(1, d) - _a.y * cd * 2, -_a.z * cd);
+            const sp = _a.length();
+            const kd = per * (2.2 + 0.12 * sp) * sub;
+            const F = _b.copy(_a).multiplyScalar(-kd);
+            F.y += 1000 * 9.81 * vol * sub - _a.y * per * 3 * sub;
             this.addForceWorldAt(F, r);
           }
           continue;
@@ -93,7 +99,13 @@ export class Debris extends RigidBody {
           if (o && o.kind === 'building') contacts.push({ r, n: new THREE.Vector3(o.nx, o.ny, o.nz), pen: o.pen, mu: 0.5, e: 0.15, surface: 'urban', P: _P.clone() });
         }
       }
-      if (water) { this.flood = Math.min(1, this.flood + dt * 0.01); this.vel.multiplyScalar(1 - Math.min(0.5, dt * 0.8)); this.w.multiplyScalar(1 - Math.min(0.5, dt * 1.5)); }
+      if (water) {
+        this.flood = Math.min(1, this.flood + dt * 0.01);
+        this.vel.multiplyScalar(1 - Math.min(0.5, dt * 0.8));
+        this.w.multiplyScalar(1 - Math.min(0.5, dt * 2.5));
+        // never pop back up out of the water
+        if (this.vel.y > 0.6) this.vel.y += (0.6 - this.vel.y) * Math.min(1, dt * 10);
+      }
     }
     if (contacts && contacts.length) {
       solveContacts(this, contacts, dt, 5);
