@@ -278,6 +278,42 @@ body.onfoot #bSnap,body.onfoot #bFlip,body.onfoot #bBoom{display:none}
   </div>
 </div>
 
+<script>
+// If the game fails to start (an error, or loading that never finishes),
+// show what happened on the loading screen with a button to clear the saved
+// copy and settings and reload, instead of a screen that just hangs.
+(function () {
+  var shown = false;
+  function done() { var L = document.getElementById('loading'); return !L || L.hidden || L.classList.contains('done') || L.style.display === 'none'; }
+  function fail(msg, soft) {
+    if (shown || (done() && !soft)) return;
+    shown = true;
+    var L = document.getElementById('loading'); if (L) { L.hidden = false; L.classList.remove('done'); L.style.display = ''; L.style.opacity = '1'; L.style.pointerEvents = 'auto'; }
+    var T = document.getElementById('loadText');
+    if (T) { T.style.color = '#ffb4a8'; T.textContent = msg; }
+    var box = L && L.querySelector('.box');
+    if (box && !document.getElementById('loadReset')) {
+      var b = document.createElement('button');
+      b.id = 'loadReset'; b.textContent = soft ? 'Reload' : 'Reset and reload';
+      b.style.cssText = 'margin-top:18px;padding:12px 22px;border-radius:12px;border:0;background:#f2a51b;color:#111;font:600 15px system-ui;cursor:pointer';
+      b.onclick = function () {
+        var go = function () { location.reload(); };
+        if (soft) return go();
+        try { localStorage.removeItem('altus.settings'); } catch (e) {}
+        var jobs = [];
+        if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+        if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+        Promise.all(jobs).then(go, go);
+      };
+      box.appendChild(b);
+    }
+  }
+  window.__brunoFail = fail;
+  window.addEventListener('error', function (e) { if (!done()) fail('Could not start: ' + (e.message || 'a file failed to load') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); });
+  window.addEventListener('unhandledrejection', function (e) { if (!done()) fail('Could not start: ' + ((e.reason && e.reason.message) || e.reason)); });
+  setTimeout(function () { if (!done()) fail('This is taking too long. Try Reset and reload.'); }, 60000);
+})();
+</script>
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three/three.module.js",

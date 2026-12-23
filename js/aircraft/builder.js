@@ -196,7 +196,8 @@ function paintWindscreen(def, g, gp, W, H, z0, z1) {
 // ---------------------------------------------------------------- livery
 function makeLivery(def, lite) {
   const L = def.livery, F = def.model.fuselage;
-  const W = lite ? 1024 : 2048, H = lite ? 1024 : def.big ? 2048 : 1024; // finer along the length: crisp windows and stripes
+  // scenery aircraft get a smaller texture (they are many, and memory on tablets is tight)
+  const W = lite ? 512 : 2048, H = lite ? 1024 : def.big ? 2048 : 1024; // finer along the length: crisp windows and stripes
   const [c, g] = textures.canvas(W, H);
   const [cp, gp] = textures.canvas(W / 4, H / 4); // roughness(G)/metalness(B)
   const st = F.stations;
@@ -888,8 +889,10 @@ export function buildAircraftModel(def, opts = {}) {
     const skin = addMesh(s.part, geo, mats.paint);
     skin.userData.tear = 'skin';
     const hasEye = big && def.cockpitEye[2] >= s.z0 && def.cockpitEye[2] < s.z1;
-    if (hasEye && !mats.cockpitLiner) mats.cockpitLiner = new THREE.MeshStandardMaterial({ map: cockpitLinerTexture(def), roughness: 0.8, metalness: 0.1, side: THREE.BackSide, alphaTest: 0.5, vertexColors: true });
-    const ln = addMesh(s.part, liner, hasEye ? mats.cockpitLiner : mats.liner);
+    // scenery aircraft are never flown from the cockpit: no cockpit-view texture for them
+    const eyeTex = hasEye && !opts.lite;
+    if (eyeTex && !mats.cockpitLiner) mats.cockpitLiner = new THREE.MeshStandardMaterial({ map: cockpitLinerTexture(def), roughness: 0.8, metalness: 0.1, side: THREE.BackSide, alphaTest: 0.5, vertexColors: true });
+    const ln = addMesh(s.part, liner, eyeTex ? mats.cockpitLiner : mats.liner);
     ln.castShadow = false;
     ln.userData.noShatter = true;
     if (big && !opts.lite) { const seats = seatRows(F, s.z0, s.z1, mats.seat); if (seats) P(s.part).group.add(seats); }
@@ -1335,13 +1338,16 @@ export function bakeStatic(root) {
     const key = mat.uuid + (o.castShadow ? 's' : '');
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { mat, cast: o.castShadow, geos: [] }));
-    let geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    const geo = o.geometry.clone();
     geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
     g.geos.push(geo);
   });
   const out = new THREE.Group();
   out.name = 'baked';
   for (const g of groups.values()) {
+    // indexed geometries merge as they are (much smaller); a mixed group is
+    // made all non-indexed
+    if (!g.geos.every((x) => x.index)) g.geos = g.geos.map((x) => (x.index ? x.toNonIndexed() : x));
     // every geometry in a group needs the same attributes: fill the gaps
     const names = new Map();
     for (const geo of g.geos) for (const [n, a] of Object.entries(geo.attributes)) if (n === 'position' || n === 'normal' || n === 'uv' || n === 'color') names.set(n, a.itemSize);

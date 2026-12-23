@@ -44,6 +44,8 @@ class Game {
     this.settings = { ...DEFAULTS, ...saved };
     if (!AIRCRAFT[this.settings.aircraft]) this.settings.aircraft = 'mj200';
     if (!MAPS[this.settings.map]) this.settings.map = 'calder';
+    if (!['low', 'medium', 'high', 'ultra'].includes(this.settings.quality)) this.settings.quality = DEFAULTS.quality;
+    if (!MAPS[this.settings.map].spawns[this.settings.spawn]) this.settings.spawn = 'runway';
     this.simSpeed = 1;
     this.paused = false;
     this.menuOpen = false;
@@ -89,6 +91,15 @@ class Game {
   _initRenderer() {
     const q = this.settings.quality;
     const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+    // a tablet that runs out of graphics memory drops the WebGL context: say so,
+    // and come back at lower quality instead of a frozen or black screen
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      const order = ['low', 'medium', 'high', 'ultra'];
+      const q = order[Math.max(0, order.indexOf(this.settings.quality) - 1)];
+      this.settings.quality = q; this.save();
+      if (window.__brunoFail) window.__brunoFail('The graphics memory ran out. Tap Reload to restart at ' + q + ' quality.', true);
+    }, false);
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.shadowMap.enabled = true;
